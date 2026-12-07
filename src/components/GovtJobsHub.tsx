@@ -1,0 +1,225 @@
+import React, { useState } from 'react';
+import { Briefcase, Search, RefreshCw, ExternalLink } from 'lucide-react';
+import { INITIAL_JOBS, JOB_CATEGORIES } from '../data/portalData';
+import { GovtJobItem } from '../types/portal';
+import { fetchLiveJobs, isSafeHttpUrl, verifyLiveLink } from '../services/liveApi';
+
+export const GovtJobsHub: React.FC = () => {
+  const [activeCategory, setActiveCategory] = useState<string>('All Live Jobs');
+  const [searchQuery, setSearchQuery] = useState('');
+  const [jobs, setJobs] = useState<GovtJobItem[]>(INITIAL_JOBS);
+  const [loading, setLoading] = useState(false);
+  const [verifyingId, setVerifyingId] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+
+  const loadLiveJobs = async (category: string, query: string, forceRefresh = false) => {
+    setLoading(true);
+    setError(null);
+    try {
+      const res = await fetchLiveJobs({ category, query, forceRefresh });
+      if (res.jobs.length > 0) {
+        setJobs(res.jobs);
+      } else {
+        setError('No active official recruitment links found for that filter. Try refreshing or selecting All Live Jobs.');
+      }
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Unable to fetch live govt jobs.');
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const handleCategoryChange = (cat: string) => {
+    setActiveCategory(cat);
+    loadLiveJobs(cat, searchQuery.trim(), false);
+  };
+
+  const handleSearch = (e: React.FormEvent) => {
+    e.preventDefault();
+    loadLiveJobs(activeCategory, searchQuery.trim(), true);
+  };
+
+  const handleVerifyJob = async (job: GovtJobItem) => {
+    setVerifyingId(job.id);
+    setError(null);
+    try {
+      const res = await verifyLiveLink({
+        serviceName: `${job.title} (${job.organization})`,
+        category: job.category,
+        currentUrl: job.officialApplyUrl,
+        queryHint: `${job.organization} ${job.title} official apply online notification`,
+        allowInstitutional: false,
+        forceRefresh: true,
+      });
+      if (isSafeHttpUrl(res.verifiedUrl)) {
+        setJobs((prev) =>
+          prev.map((j) =>
+            j.id === job.id
+              ? {
+                  ...j,
+                  officialApplyUrl: res.verifiedUrl,
+                  officialDomain: res.domain || j.officialDomain,
+                  summary: res.summary || j.summary,
+                }
+              : j
+          )
+        );
+      }
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Unable to verify job link.');
+    } finally {
+      setVerifyingId(null);
+    }
+  };
+
+  return (
+    <section id="govt-jobs" className="py-12 sm:py-16 border-b border-slate-800/70">
+      <div className="mx-auto max-w-7xl px-4 sm:px-6 lg:px-8 space-y-6">
+        <div className="flex flex-col lg:flex-row lg:items-end justify-between gap-4">
+          <div>
+            <p className="text-xs font-medium text-cyan-400">
+              Live Latest Govt Jobs Hub · Form Photo &amp; Signature KB Specs Included
+            </p>
+            <h2 className="mt-1 font-display text-2xl sm:text-3xl font-bold text-white">
+              Active Government Recruitments &amp; Exam Portals
+            </h2>
+          </div>
+
+          <form onSubmit={handleSearch} className="flex flex-col sm:flex-row gap-2.5 w-full lg:w-auto">
+            <div className="relative flex-1 sm:w-64">
+              <Search
+                className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400"
+                aria-hidden="true"
+              />
+              <input
+                type="text"
+                value={searchQuery}
+                onChange={(e) => setSearchQuery(e.target.value)}
+                placeholder="Search exam, post, or board..."
+                aria-label="Search government jobs"
+                className="w-full rounded-xl border border-slate-700 bg-slate-900/90 py-2.5 pl-9 pr-3 text-sm text-white placeholder-slate-400 focus:border-cyan-400 focus:outline-none"
+              />
+            </div>
+            <button
+              type="submit"
+              disabled={loading}
+              className="inline-flex items-center justify-center gap-2 rounded-xl bg-emerald-500 px-4 py-2.5 text-sm font-semibold text-slate-950 hover:bg-emerald-400 disabled:opacity-50 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+            >
+              <RefreshCw className={`h-4 w-4 ${loading ? 'animate-spin' : ''}`} aria-hidden="true" />
+              {loading ? 'Fetching Live...' : 'Fetch Live Vacancies'}
+            </button>
+          </form>
+        </div>
+
+        {/* Category Tabs */}
+        <div className="flex items-center gap-1.5 overflow-x-auto pb-1">
+          {JOB_CATEGORIES.map((cat) => {
+            const isActive = activeCategory === cat;
+            return (
+              <button
+                key={cat}
+                type="button"
+                onClick={() => handleCategoryChange(cat)}
+                className={`rounded-lg px-3.5 py-2 text-xs font-medium transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                  isActive
+                    ? 'bg-cyan-500 text-slate-950'
+                    : 'bg-slate-900 border border-slate-800 text-slate-300 hover:border-cyan-500/50 hover:text-white'
+                }`}
+              >
+                {cat}
+              </button>
+            );
+          })}
+        </div>
+
+        {error && (
+          <div className="rounded-xl border border-rose-500/40 bg-rose-950/30 px-4 py-3 text-sm text-rose-200">
+            {error}
+          </div>
+        )}
+
+        <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-3">
+          {loading
+            ? Array.from({ length: 6 }).map((_, idx) => (
+                <div
+                  key={idx}
+                  className="glass-surface h-64 rounded-2xl p-5 animate-pulse border border-slate-800"
+                />
+              ))
+            : jobs.map((job) => (
+                <article
+                  key={job.id}
+                  className="glass-surface flex flex-col justify-between rounded-2xl p-5 space-y-4"
+                >
+                  <div className="space-y-3">
+                    <div className="flex items-start justify-between gap-3">
+                      <p className="text-xs text-slate-400">
+                        {job.category} · <span className="text-emerald-400">{job.officialDomain}</span>
+                      </p>
+                      <Briefcase className="h-4.5 w-4.5 text-cyan-400 shrink-0" aria-hidden="true" />
+                    </div>
+
+                    <div>
+                      <h3 className="font-display text-lg font-semibold text-white leading-snug">
+                        {job.title}
+                      </h3>
+                      <p className="mt-1 text-xs font-medium text-cyan-300">{job.organization}</p>
+                    </div>
+
+                    <p className="text-sm text-slate-300 leading-relaxed">{job.summary}</p>
+
+                    <dl className="grid grid-cols-2 gap-x-3 gap-y-2 border-t border-slate-800 pt-3 text-xs">
+                      <div>
+                        <dt className="text-slate-500">Vacancies</dt>
+                        <dd className="font-medium text-slate-200 tabular-nums">{job.vacancies}</dd>
+                      </div>
+                      <div>
+                        <dt className="text-slate-500">Last Date</dt>
+                        <dd className="font-medium text-amber-300 tabular-nums">{job.lastDate}</dd>
+                      </div>
+                      <div>
+                        <dt className="text-slate-500">Photo Size</dt>
+                        <dd className="font-mono text-slate-200">{job.photoSpec}</dd>
+                      </div>
+                      <div>
+                        <dt className="text-slate-500">Signature Size</dt>
+                        <dd className="font-mono text-slate-200">{job.signatureSpec}</dd>
+                      </div>
+                    </dl>
+                  </div>
+
+                  <div className="flex flex-wrap items-center justify-between gap-2 border-t border-slate-800 pt-3">
+                    <button
+                      type="button"
+                      onClick={() => handleVerifyJob(job)}
+                      disabled={verifyingId === job.id}
+                      className="inline-flex items-center gap-1.5 rounded-lg border border-slate-700 bg-slate-900 px-3 py-2 text-xs font-medium text-slate-200 hover:border-cyan-400 hover:text-white disabled:opacity-50 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                    >
+                      <RefreshCw
+                        className={`h-3.5 w-3.5 ${
+                          verifyingId === job.id ? 'animate-spin text-cyan-400' : ''
+                        }`}
+                        aria-hidden="true"
+                      />
+                      {verifyingId === job.id ? 'Verifying...' : 'Verify / Refresh'}
+                    </button>
+
+                    {isSafeHttpUrl(job.officialApplyUrl) && (
+                      <a
+                        href={job.officialApplyUrl}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="inline-flex items-center gap-1.5 rounded-lg bg-cyan-500 px-3.5 py-2 text-xs font-semibold text-slate-950 hover:bg-cyan-400 transition-colors whitespace-nowrap shrink-0"
+                      >
+                        Direct Official Apply Link
+                        <ExternalLink className="h-3.5 w-3.5" aria-hidden="true" />
+                      </a>
+                    )}
+                  </div>
+                </article>
+              ))}
+        </div>
+      </div>
+    </section>
+  );
+};

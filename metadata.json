@@ -1,0 +1,6 @@
+{
+  "name": "JIT Cyber Café & Digital Center",
+  "description": "Citizen digital service portal, live verified government & college links, latest govt jobs hub, and instant in-browser document & photo form fill-up tools — Powered by JIT Computer Training Institute, West Bengal.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
