@@ -1,5 +1,5 @@
 import React, { useMemo, useState } from 'react';
-import { Sparkles, Search, RefreshCw, ExternalLink } from 'lucide-react';
+import { Sparkles, Search, RefreshCw, ExternalLink, ShieldCheck, CheckCircle2 } from 'lucide-react';
 import { INITIAL_SCHEMES } from '../data/portalData';
 import { GovtSchemeItem } from '../types/portal';
 import {
@@ -8,10 +8,16 @@ import {
   isSafeHttpUrl,
   verifyLiveLink,
 } from '../services/liveApi';
+import {
+  getParentOfficialRoot,
+  openVerifiedUrlInNewTab,
+  useHealedLinks,
+} from '../utils/healedLinksStore';
 
 const SCOPES = ['All', 'West Bengal', 'Central Govt'] as const;
 
 export const SchemesFinder: React.FC = () => {
+  const { healedMap, setHealedLink } = useHealedLinks();
   const [scope, setScope] = useState<string>('All');
   const [query, setQuery] = useState('');
   const [liveSchemes, setLiveSchemes] = useState<GovtSchemeItem[] | null>(null);
@@ -66,17 +72,24 @@ export const SchemesFinder: React.FC = () => {
     loadSchemes(scope, query.trim(), true);
   };
 
-  const handleVerifyScheme = async (scheme: GovtSchemeItem) => {
+  const handleAutoHealScheme = async (scheme: GovtSchemeItem, currentActiveUrl: string) => {
     setVerifyingId(scheme.id);
     const res = await verifyLiveLink({
       serviceName: scheme.name,
       category: `${scheme.scope} Welfare Scheme`,
-      currentUrl: scheme.officialApplyUrl,
+      currentUrl: currentActiveUrl,
       queryHint: `${scheme.name} ${scheme.department} official portal apply`,
       allowInstitutional: false,
       forceRefresh: true,
     });
-    if (isSafeHttpUrl(res.verifiedUrl)) {
+    if (res.status === 'verified' && isSafeHttpUrl(res.verifiedUrl)) {
+      setHealedLink(scheme.id, {
+        url: res.verifiedUrl,
+        domain: res.domain || scheme.officialDomain,
+        title: res.title,
+        summary: res.summary,
+        healedAt: res.verifiedAt,
+      });
       setLiveSchemes((prev) => {
         const base = prev ?? INITIAL_SCHEMES;
         return base.map((s) =>
@@ -89,6 +102,7 @@ export const SchemesFinder: React.FC = () => {
             : s
         );
       });
+      openVerifiedUrlInNewTab(res.verifiedUrl);
     } else if (res.fallbackSearchUrl) {
       setFallbackSearchUrl(res.fallbackSearchUrl);
     }
@@ -193,66 +207,92 @@ export const SchemesFinder: React.FC = () => {
                   </a>
                 </div>
               )
-            : displayedSchemes.map((scheme) => (
-                <article
-                  key={scheme.id}
-                  className="glass-surface flex flex-col justify-between rounded-2xl p-5 space-y-4"
-                >
-                  <div className="space-y-2.5">
-                    <div className="flex items-start justify-between gap-3">
-                      <p className="text-xs text-slate-400">
-                        {scheme.scope} · {scheme.department}
-                      </p>
-                      <Sparkles className="h-4 w-4 text-emerald-400 shrink-0" aria-hidden="true" />
+            : displayedSchemes.map((scheme) => {
+                const healed = healedMap[scheme.id];
+                const activeUrl =
+                  healed && isSafeHttpUrl(healed.url) ? healed.url : scheme.officialApplyUrl;
+                const activeDomain = healed?.domain || scheme.officialDomain;
+                const parentFallback = getParentOfficialRoot(activeUrl);
+
+                return (
+                  <article
+                    key={scheme.id}
+                    className="glass-surface flex flex-col justify-between rounded-2xl p-5 space-y-4"
+                  >
+                    <div className="space-y-2.5">
+                      <div className="flex items-start justify-between gap-3">
+                        <p className="text-xs text-slate-400">
+                          {scheme.scope} · {scheme.department}
+                        </p>
+                        {healed ? (
+                          <CheckCircle2 className="h-4 w-4 text-emerald-400 shrink-0" aria-hidden="true" />
+                        ) : (
+                          <Sparkles className="h-4 w-4 text-emerald-400 shrink-0" aria-hidden="true" />
+                        )}
+                      </div>
+
+                      <h3 className="font-display text-lg font-semibold text-white">
+                        {scheme.name}
+                      </h3>
+                      <p className="text-sm text-slate-300">{scheme.benefit}</p>
+
+                      <div className="space-y-1.5 border-t border-slate-800 pt-3 text-xs text-slate-400">
+                        <p>
+                          <strong className="font-medium text-slate-200">Eligibility:</strong>{' '}
+                          {scheme.eligibility}
+                        </p>
+                        <p>
+                          <strong className="font-medium text-slate-200">Documents:</strong>{' '}
+                          {scheme.documents.join(' · ')}
+                        </p>
+                      </div>
                     </div>
 
-                    <h3 className="font-display text-lg font-semibold text-white">
-                      {scheme.name}
-                    </h3>
-                    <p className="text-sm text-slate-300">{scheme.benefit}</p>
+                    <div className="flex flex-wrap items-center gap-2 border-t border-slate-800 pt-3">
+                      {isSafeHttpUrl(activeUrl) && (
+                        <a
+                          href={activeUrl}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-500 px-3.5 py-2 text-xs font-semibold text-slate-950 hover:bg-emerald-400 transition-colors whitespace-nowrap shrink-0"
+                        >
+                          Open Direct Portal ({activeDomain})
+                          <ExternalLink className="h-3.5 w-3.5" aria-hidden="true" />
+                        </a>
+                      )}
 
-                    <div className="space-y-1.5 border-t border-slate-800 pt-3 text-xs text-slate-400">
-                      <p>
-                        <strong className="font-medium text-slate-200">Eligibility:</strong>{' '}
-                        {scheme.eligibility}
-                      </p>
-                      <p>
-                        <strong className="font-medium text-slate-200">Documents:</strong>{' '}
-                        {scheme.documents.join(' · ')}
-                      </p>
-                    </div>
-                  </div>
-
-                  <div className="flex flex-wrap items-center justify-between gap-2 border-t border-slate-800 pt-3">
-                    <button
-                      type="button"
-                      onClick={() => handleVerifyScheme(scheme)}
-                      disabled={verifyingId === scheme.id}
-                      className="inline-flex items-center gap-1.5 rounded-lg border border-slate-700 bg-slate-900 px-3 py-2 text-xs font-medium text-slate-200 hover:border-cyan-400 hover:text-white disabled:opacity-50 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
-                    >
-                      <RefreshCw
-                        className={`h-3.5 w-3.5 ${
-                          verifyingId === scheme.id ? 'animate-spin text-cyan-400' : ''
-                        }`}
-                        aria-hidden="true"
-                      />
-                      {verifyingId === scheme.id ? 'Verifying...' : 'Verify Live Link'}
-                    </button>
-
-                    {isSafeHttpUrl(scheme.officialApplyUrl) && (
-                      <a
-                        href={scheme.officialApplyUrl}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-500 px-3.5 py-2 text-xs font-semibold text-slate-950 hover:bg-emerald-400 transition-colors whitespace-nowrap shrink-0"
+                      <button
+                        type="button"
+                        onClick={() => handleAutoHealScheme(scheme, activeUrl)}
+                        disabled={verifyingId === scheme.id}
+                        className="inline-flex items-center gap-1.5 rounded-lg border border-slate-700 bg-slate-900 px-3 py-2 text-xs font-medium text-slate-200 hover:border-cyan-400 hover:text-white disabled:opacity-50 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
                       >
-                        Apply Official ({scheme.officialDomain})
-                        <ExternalLink className="h-3.5 w-3.5" aria-hidden="true" />
-                      </a>
-                    )}
-                  </div>
-                </article>
-              ))}
+                        <RefreshCw
+                          className={`h-3.5 w-3.5 ${
+                            verifyingId === scheme.id ? 'animate-spin text-cyan-400' : ''
+                          }`}
+                          aria-hidden="true"
+                        />
+                        {verifyingId === scheme.id
+                          ? 'Finding Latest URL...'
+                          : 'Link Changed? Auto-Find Latest Official URL'}
+                      </button>
+
+                      {parentFallback && (
+                        <a
+                          href={parentFallback.rootUrl}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="inline-flex items-center gap-1 rounded-lg border border-slate-800 bg-slate-950/70 px-2.5 py-2 text-xs font-medium text-slate-300 hover:border-emerald-500/60 hover:text-emerald-300 transition-colors whitespace-nowrap shrink-0"
+                        >
+                          <ShieldCheck className="h-3.5 w-3.5 text-emerald-400" aria-hidden="true" />
+                          Parent Root ({parentFallback.rootLabel})
+                        </a>
+                      )}
+                    </div>
+                  </article>
+                );
+              })}
         </div>
       </div>
     </section>

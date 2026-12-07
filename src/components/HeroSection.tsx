@@ -8,6 +8,7 @@ import {
   RefreshCw,
   ArrowRight,
   X,
+  ShieldCheck,
 } from 'lucide-react';
 import {
   CAFE_CONTACT,
@@ -18,6 +19,11 @@ import {
 } from '../data/portalData';
 import { ServiceCategory, ServiceTask, SmartToolId, VerifiedLinkResponse } from '../types/portal';
 import { buildGoogleSearchUrl, isSafeHttpUrl, verifyLiveLink } from '../services/liveApi';
+import {
+  getParentOfficialRoot,
+  openVerifiedUrlInNewTab,
+  useHealedLinks,
+} from '../utils/healedLinksStore';
 
 interface HeroSectionProps {
   onOpenRateCard: () => void;
@@ -44,6 +50,7 @@ export const HeroSection: React.FC<HeroSectionProps> = ({
   onSelectCategory,
   onSelectTool,
 }) => {
+  const { healedMap, setHealedLink } = useHealedLinks();
   const [now, setNow] = useState<Date>(() => new Date());
   const [searchQuery, setSearchQuery] = useState('');
   const [aiVerifying, setAiVerifying] = useState(false);
@@ -135,10 +142,23 @@ export const HeroSection: React.FC<HeroSectionProps> = ({
       forceRefresh: true,
     });
     setAiResult(res);
+    if (res.status === 'verified' && isSafeHttpUrl(res.verifiedUrl)) {
+      setHealedLink(`search:${q.toLowerCase()}`, {
+        url: res.verifiedUrl,
+        domain: res.domain,
+        title: res.title,
+        summary: res.summary,
+        healedAt: res.verifiedAt,
+      });
+      openVerifiedUrlInNewTab(res.verifiedUrl);
+    }
     setAiVerifying(false);
   };
 
   const directGoogleFallback = buildGoogleSearchUrl(`${searchQuery.trim()} official portal India`);
+  const aiParentFallback = aiResult?.verifiedUrl
+    ? getParentOfficialRoot(aiResult.verifiedUrl)
+    : null;
 
   return (
     <section id="top" className="relative border-b border-slate-800/80 pt-10 pb-12 sm:pt-14 sm:pb-16">
@@ -214,7 +234,7 @@ export const HeroSection: React.FC<HeroSectionProps> = ({
                     className={`h-4 w-4 ${aiVerifying ? 'animate-spin' : ''}`}
                     aria-hidden="true"
                   />
-                  {aiVerifying ? 'Verifying...' : 'Verify Official Link'}
+                  {aiVerifying ? 'Finding Official URL...' : 'Auto-Find Official URL'}
                 </button>
               </div>
             </form>
@@ -236,15 +256,28 @@ export const HeroSection: React.FC<HeroSectionProps> = ({
 
                   <div className="flex flex-wrap items-center gap-2">
                     {isSafeHttpUrl(aiResult.verifiedUrl) ? (
-                      <a
-                        href={aiResult.verifiedUrl}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        className="inline-flex items-center gap-1.5 rounded-lg bg-cyan-500 px-3.5 py-2 text-xs font-semibold text-slate-950 hover:bg-cyan-400 transition-colors whitespace-nowrap shrink-0"
-                      >
-                        Open Official Portal
-                        <ExternalLink className="h-3.5 w-3.5" aria-hidden="true" />
-                      </a>
+                      <>
+                        <a
+                          href={aiResult.verifiedUrl}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="inline-flex items-center gap-1.5 rounded-lg bg-cyan-500 px-3.5 py-2 text-xs font-semibold text-slate-950 hover:bg-cyan-400 transition-colors whitespace-nowrap shrink-0"
+                        >
+                          Open Direct Portal
+                          <ExternalLink className="h-3.5 w-3.5" aria-hidden="true" />
+                        </a>
+                        {aiParentFallback && (
+                          <a
+                            href={aiParentFallback.rootUrl}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="inline-flex items-center gap-1 rounded-lg border border-slate-700 bg-slate-900 px-3 py-2 text-xs font-medium text-slate-200 hover:border-emerald-400 whitespace-nowrap shrink-0"
+                          >
+                            <ShieldCheck className="h-3.5 w-3.5 text-emerald-400" aria-hidden="true" />
+                            Parent Root
+                          </a>
+                        )}
+                      </>
                     ) : (
                       <a
                         href={aiResult.fallbackSearchUrl || directGoogleFallback}
@@ -267,7 +300,7 @@ export const HeroSection: React.FC<HeroSectionProps> = ({
               </div>
             )}
 
-            {/* Instant Local Filter Results */}
+            {/* Instant Local Filter Results (reflecting auto-healed links from localStorage) */}
             {localMatches && (
               <div className="glass-surface rounded-xl p-4 space-y-3">
                 <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-slate-400">
@@ -293,7 +326,7 @@ export const HeroSection: React.FC<HeroSectionProps> = ({
                 localMatches.schemes.length === 0 ? (
                   <div className="flex flex-wrap items-center justify-between gap-3">
                     <p className="text-sm text-slate-300">
-                      Click &ldquo;Verify Official Link&rdquo; or open a direct Google Search for &ldquo;{searchQuery.trim()}&rdquo;.
+                      Click &ldquo;Auto-Find Official URL&rdquo; or open a direct Google Search for &ldquo;{searchQuery.trim()}&rdquo;.
                     </p>
                     <a
                       href={directGoogleFallback}
@@ -307,41 +340,55 @@ export const HeroSection: React.FC<HeroSectionProps> = ({
                   </div>
                 ) : (
                   <div className="grid gap-2 sm:grid-cols-2">
-                    {localMatches.tasks.slice(0, 4).map(({ category, task }) => (
-                      <a
-                        key={task.id}
-                        href={task.officialUrl}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        className="flex items-center justify-between gap-3 rounded-lg border border-slate-800 bg-slate-900/70 px-3.5 py-2.5 text-left hover:border-cyan-500/50 transition-colors"
-                      >
-                        <div className="min-w-0">
-                          <p className="truncate text-sm font-medium text-white">{task.title}</p>
-                          <p className="truncate text-xs text-cyan-400">
-                            {category.title} · {task.officialDomain}
-                          </p>
-                        </div>
-                        <ExternalLink className="h-4 w-4 text-cyan-400 shrink-0" />
-                      </a>
-                    ))}
+                    {localMatches.tasks.slice(0, 4).map(({ category, task }) => {
+                      const healed = healedMap[task.id];
+                      const activeUrl =
+                        healed && isSafeHttpUrl(healed.url) ? healed.url : task.officialUrl;
+                      const activeDomain = healed?.domain || task.officialDomain;
+                      return (
+                        <a
+                          key={task.id}
+                          href={activeUrl}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="flex items-center justify-between gap-3 rounded-lg border border-slate-800 bg-slate-900/70 px-3.5 py-2.5 text-left hover:border-cyan-500/50 transition-colors"
+                        >
+                          <div className="min-w-0">
+                            <p className="truncate text-sm font-medium text-white">{task.title}</p>
+                            <p className="truncate text-xs text-cyan-400">
+                              {category.title} · {activeDomain}
+                            </p>
+                          </div>
+                          <ExternalLink className="h-4 w-4 text-cyan-400 shrink-0" />
+                        </a>
+                      );
+                    })}
 
-                    {localMatches.colleges.slice(0, 4).map((college) => (
-                      <a
-                        key={college.id}
-                        href={college.officialWebsite}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        className="flex items-center justify-between gap-3 rounded-lg border border-slate-800 bg-slate-900/70 px-3.5 py-2.5 text-left hover:border-emerald-500/50 transition-colors"
-                      >
-                        <div className="min-w-0">
-                          <p className="truncate text-sm font-medium text-white">{college.name}</p>
-                          <p className="truncate text-xs text-emerald-400">
-                            {college.city} · {college.verifiedDomain}
-                          </p>
-                        </div>
-                        <ExternalLink className="h-4 w-4 text-emerald-400 shrink-0" />
-                      </a>
-                    ))}
+                    {localMatches.colleges.slice(0, 4).map((college) => {
+                      const healed = healedMap[college.id];
+                      const activeUrl =
+                        healed && isSafeHttpUrl(healed.url)
+                          ? healed.url
+                          : college.officialWebsite;
+                      const activeDomain = healed?.domain || college.verifiedDomain;
+                      return (
+                        <a
+                          key={college.id}
+                          href={activeUrl}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="flex items-center justify-between gap-3 rounded-lg border border-slate-800 bg-slate-900/70 px-3.5 py-2.5 text-left hover:border-emerald-500/50 transition-colors"
+                        >
+                          <div className="min-w-0">
+                            <p className="truncate text-sm font-medium text-white">{college.name}</p>
+                            <p className="truncate text-xs text-emerald-400">
+                              {college.city} · {activeDomain}
+                            </p>
+                          </div>
+                          <ExternalLink className="h-4 w-4 text-emerald-400 shrink-0" />
+                        </a>
+                      );
+                    })}
 
                     {localMatches.tools.slice(0, 4).map((tool) => (
                       <button

@@ -1,7 +1,12 @@
 import React, { useState } from 'react';
-import { X, ExternalLink, RefreshCw, CheckCircle2, FileText } from 'lucide-react';
+import { X, ExternalLink, RefreshCw, CheckCircle2, FileText, ShieldCheck } from 'lucide-react';
 import { ServiceCategory, VerifiedLinkResponse } from '../types/portal';
 import { buildGoogleSearchUrl, isSafeHttpUrl, verifyLiveLink } from '../services/liveApi';
+import {
+  getParentOfficialRoot,
+  openVerifiedUrlInNewTab,
+  useHealedLinks,
+} from '../utils/healedLinksStore';
 
 interface ServiceSubmenuModalProps {
   category: ServiceCategory | null;
@@ -12,14 +17,15 @@ export const ServiceSubmenuModal: React.FC<ServiceSubmenuModalProps> = ({
   category,
   onClose,
 }) => {
+  const { healedMap, setHealedLink } = useHealedLinks();
   const [verifyingId, setVerifyingId] = useState<string | null>(null);
-  const [verifiedMap, setVerifiedMap] = useState<
+  const [liveMap, setLiveMap] = useState<
     Record<string, VerifiedLinkResponse & { fallbackSearchUrl?: string }>
   >({});
 
   if (!category) return null;
 
-  const handleVerifyTask = async (
+  const handleAutoHealTask = async (
     taskId: string,
     title: string,
     currentUrl: string,
@@ -34,7 +40,18 @@ export const ServiceSubmenuModal: React.FC<ServiceSubmenuModalProps> = ({
       allowInstitutional: false,
       forceRefresh: true,
     });
-    setVerifiedMap((prev) => ({ ...prev, [taskId]: res }));
+    setLiveMap((prev) => ({ ...prev, [taskId]: res }));
+
+    if (res.status === 'verified' && isSafeHttpUrl(res.verifiedUrl)) {
+      setHealedLink(taskId, {
+        url: res.verifiedUrl,
+        domain: res.domain,
+        title: res.title,
+        summary: res.summary,
+        healedAt: res.verifiedAt,
+      });
+      openVerifiedUrlInNewTab(res.verifiedUrl);
+    }
     setVerifyingId(null);
   };
 
@@ -50,7 +67,7 @@ export const ServiceSubmenuModal: React.FC<ServiceSubmenuModalProps> = ({
         <div className="flex items-start justify-between gap-4 border-b border-slate-800 px-6 py-5">
           <div>
             <p className="text-xs font-medium text-cyan-400">
-              Official Citizen Service Menu · Direct Action Deep-Links
+              Dual-Layer Fail-Safe Menu · Auto-Healing Official Links
             </p>
             <h2 id="submenu-title" className="mt-0.5 font-display text-xl sm:text-2xl font-bold text-white">
               {category.title}
@@ -69,71 +86,96 @@ export const ServiceSubmenuModal: React.FC<ServiceSubmenuModalProps> = ({
         {/* Scrollable Tasks List */}
         <div className="overflow-y-auto divide-y divide-slate-800/80 px-6 py-2">
           {category.tasks.map((task) => {
-            const live = verifiedMap[task.id];
+            const healed = healedMap[task.id];
+            const live = liveMap[task.id];
             const activeUrl =
-              live && isSafeHttpUrl(live.verifiedUrl) ? live.verifiedUrl : task.officialUrl;
-            const activeDomain = live?.domain || task.officialDomain;
+              live?.status === 'verified' && isSafeHttpUrl(live.verifiedUrl)
+                ? live.verifiedUrl
+                : healed && isSafeHttpUrl(healed.url)
+                ? healed.url
+                : task.officialUrl;
+            const activeDomain =
+              live?.status === 'verified' && live.domain
+                ? live.domain
+                : healed?.domain || task.officialDomain;
             const docs = live?.requiredDocuments?.length
               ? live.requiredDocuments
               : task.requiredDocs;
             const isVerifying = verifyingId === task.id;
+            const parentFallback = getParentOfficialRoot(activeUrl);
             const googleFallbackUrl =
               live?.fallbackSearchUrl ||
               buildGoogleSearchUrl(`${task.title} ${task.queryHint} official portal`);
 
             return (
               <div key={task.id} className="py-5 space-y-3">
-                <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-3">
-                  <div className="space-y-1">
+                <div className="space-y-1">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
                     <h3 className="font-display text-base sm:text-lg font-semibold text-white">
                       {task.title}
                     </h3>
-                    <p className="text-sm text-slate-300">{task.description}</p>
-                    <p className="text-xs font-mono text-slate-400">
-                      Direct Action Domain:{' '}
-                      <span className="text-emerald-400">{activeDomain}</span>
-                      {live?.status === 'verified' && (
-                        <span className="ml-2 inline-flex items-center gap-1 text-cyan-300">
-                          <CheckCircle2 className="h-3 w-3" aria-hidden="true" />
-                          Live Verified
-                        </span>
-                      )}
-                    </p>
-                  </div>
-
-                  <div className="flex flex-wrap items-center gap-2 shrink-0">
-                    <button
-                      type="button"
-                      onClick={() =>
-                        handleVerifyTask(task.id, task.title, task.officialUrl, task.queryHint)
-                      }
-                      disabled={isVerifying}
-                      className="inline-flex items-center gap-1.5 rounded-lg border border-slate-700 bg-slate-900 px-3 py-2 text-xs font-medium text-slate-200 hover:border-cyan-400 hover:text-white disabled:opacity-50 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
-                    >
-                      <RefreshCw
-                        className={`h-3.5 w-3.5 ${isVerifying ? 'animate-spin text-cyan-400' : ''}`}
-                        aria-hidden="true"
-                      />
-                      {isVerifying ? 'Verifying...' : 'Verify / Refresh Live Link'}
-                    </button>
-
-                    {isSafeHttpUrl(activeUrl) && (
-                      <a
-                        href={activeUrl}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        className="inline-flex items-center gap-1.5 rounded-lg bg-cyan-500 px-3.5 py-2 text-xs font-semibold text-slate-950 hover:bg-cyan-400 transition-colors whitespace-nowrap shrink-0"
-                      >
-                        Go to Official Portal (Direct Action)
-                        <ExternalLink className="h-3.5 w-3.5" aria-hidden="true" />
-                      </a>
+                    {(healed || live?.status === 'verified') && (
+                      <span className="inline-flex items-center gap-1 text-xs font-medium text-emerald-400">
+                        <CheckCircle2 className="h-3.5 w-3.5" aria-hidden="true" />
+                        Auto-Healed &amp; Saved
+                      </span>
                     )}
                   </div>
+                  <p className="text-sm text-slate-300">{task.description}</p>
+                  <p className="text-xs font-mono text-slate-400">
+                    Active Portal: <span className="text-emerald-400">{activeDomain}</span>
+                  </p>
+                </div>
+
+                {/* Dual-Layer Fail-Safe Action Controls */}
+                <div className="flex flex-wrap items-center gap-2 pt-0.5">
+                  {isSafeHttpUrl(activeUrl) && (
+                    <a
+                      href={activeUrl}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="inline-flex items-center gap-1.5 rounded-lg bg-cyan-500 px-3.5 py-2 text-xs font-semibold text-slate-950 hover:bg-cyan-400 transition-colors whitespace-nowrap shrink-0"
+                    >
+                      Open Direct Portal
+                      <ExternalLink className="h-3.5 w-3.5" aria-hidden="true" />
+                    </a>
+                  )}
+
+                  <button
+                    type="button"
+                    onClick={() =>
+                      handleAutoHealTask(task.id, task.title, activeUrl, task.queryHint)
+                    }
+                    disabled={isVerifying}
+                    className="inline-flex items-center gap-1.5 rounded-lg border border-slate-700 bg-slate-900 px-3 py-2 text-xs font-medium text-slate-200 hover:border-cyan-400 hover:text-white disabled:opacity-50 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                  >
+                    <RefreshCw
+                      className={`h-3.5 w-3.5 ${isVerifying ? 'animate-spin text-cyan-400' : ''}`}
+                      aria-hidden="true"
+                    />
+                    {isVerifying
+                      ? 'Finding Latest Official URL...'
+                      : 'Link Changed? Auto-Find Latest Official URL'}
+                  </button>
+
+                  {parentFallback && (
+                    <a
+                      href={parentFallback.rootUrl}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="inline-flex items-center gap-1.5 rounded-lg border border-slate-800 bg-slate-950/70 px-3 py-2 text-xs font-medium text-slate-300 hover:border-emerald-500/60 hover:text-emerald-300 transition-colors whitespace-nowrap shrink-0"
+                    >
+                      <ShieldCheck className="h-3.5 w-3.5 text-emerald-400" aria-hidden="true" />
+                      Parent Root ({parentFallback.rootLabel})
+                    </a>
+                  )}
                 </div>
 
                 {live && live.status === 'fallback' && (
                   <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-slate-700 bg-slate-900/70 px-3 py-2 text-xs text-slate-300">
-                    <span>{live.summary}</span>
+                    <span>
+                      {live.summary} Use Parent Root above or search directly:
+                    </span>
                     <a
                       href={googleFallbackUrl}
                       target="_blank"

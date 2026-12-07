@@ -176,16 +176,31 @@ function extractOfficialGroundingSources(
   for (const chunk of chunks) {
     const uri = chunk?.web?.uri;
     const title = chunk?.web?.title || '';
-    if (!uri) continue;
 
-    const checked = sanitizeOfficialUrl(uri, { allowInstitutional });
-    if (checked.valid && !seen.has(checked.url)) {
-      seen.add(checked.url);
-      results.push({
-        title: title || checked.domain,
-        url: checked.url,
-        domain: checked.domain,
-      });
+    if (uri) {
+      const checked = sanitizeOfficialUrl(uri, { allowInstitutional });
+      if (checked.valid && !seen.has(checked.url)) {
+        seen.add(checked.url);
+        results.push({
+          title: title || checked.domain,
+          url: checked.url,
+          domain: checked.domain,
+        });
+        continue;
+      }
+    }
+
+    // Grounding chunks often place the real official domain (e.g. voters.eci.gov.in) in web.title
+    if (title && /^[a-z0-9.-]+\.[a-z]{2,}$/i.test(title.trim())) {
+      const titleCheck = sanitizeOfficialUrl(`https://${title.trim()}`, { allowInstitutional });
+      if (titleCheck.valid && !seen.has(titleCheck.url)) {
+        seen.add(titleCheck.url);
+        results.push({
+          title: titleCheck.domain,
+          url: titleCheck.url,
+          domain: titleCheck.domain,
+        });
+      }
     }
   }
   return results;

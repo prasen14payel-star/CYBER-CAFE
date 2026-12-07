@@ -7,6 +7,8 @@ import {
   Globe,
   BookOpen,
   Wallet,
+  ShieldCheck,
+  CheckCircle2,
 } from 'lucide-react';
 import { INITIAL_COLLEGES } from '../data/portalData';
 import { CollegeItem } from '../types/portal';
@@ -16,10 +18,16 @@ import {
   isSafeHttpUrl,
   verifyLiveLink,
 } from '../services/liveApi';
+import {
+  getParentOfficialRoot,
+  openVerifiedUrlInNewTab,
+  useHealedLinks,
+} from '../utils/healedLinksStore';
 
 const QUICK_CITIES = ['Barasat', 'Krishnanagar', 'Kolkata', 'Burdwan', 'Kalyani'];
 
 export const CollegeGateway: React.FC = () => {
+  const { healedMap, setHealedLink } = useHealedLinks();
   const [query, setQuery] = useState('');
   const [selectedCity, setSelectedCity] = useState('');
   const [liveColleges, setLiveColleges] = useState<CollegeItem[]>([]);
@@ -28,13 +36,13 @@ export const CollegeGateway: React.FC = () => {
   const [verifyingId, setVerifyingId] = useState<string | null>(null);
   const [fallbackSearchUrl, setFallbackSearchUrl] = useState<string | null>(null);
 
-  // Instant built-in offline directory filter (always works even before live API responds)
   const filteredOffline = useMemo(() => {
     const q = query.trim().toLowerCase();
     const c = selectedCity.trim().toLowerCase();
 
     return INITIAL_COLLEGES.filter((col) => {
-      const matchesCity = !c || col.city.toLowerCase().includes(c) || col.name.toLowerCase().includes(c);
+      const matchesCity =
+        !c || col.city.toLowerCase().includes(c) || col.name.toLowerCase().includes(c);
       const matchesQuery =
         !q ||
         col.name.toLowerCase().includes(q) ||
@@ -46,7 +54,6 @@ export const CollegeGateway: React.FC = () => {
     });
   }, [query, selectedCity]);
 
-  // Combine live search results with instant offline matches, deduped by domain/name
   const displayedColleges = useMemo(() => {
     const merged: CollegeItem[] = [];
     const seen = new Set<string>();
@@ -100,17 +107,24 @@ export const CollegeGateway: React.FC = () => {
     runLiveSearch(query.trim(), nextCity, false);
   };
 
-  const handleVerifyCollege = async (college: CollegeItem) => {
+  const handleAutoHealCollege = async (college: CollegeItem, currentUrl: string) => {
     setVerifyingId(college.id);
     const res = await verifyLiveLink({
       serviceName: `${college.name} (${college.city}) Official Website & Admission Portal`,
       category: 'Higher Education College Portal',
-      currentUrl: college.officialWebsite,
+      currentUrl,
       queryHint: `${college.name} ${college.city} official website admission portal ac.in edu.in`,
       allowInstitutional: true,
       forceRefresh: true,
     });
-    if (isSafeHttpUrl(res.verifiedUrl)) {
+    if (res.status === 'verified' && isSafeHttpUrl(res.verifiedUrl)) {
+      setHealedLink(college.id, {
+        url: res.verifiedUrl,
+        domain: res.domain || college.verifiedDomain,
+        title: res.title,
+        summary: res.summary,
+        healedAt: res.verifiedAt,
+      });
       setLiveColleges((prev) => {
         const exists = prev.some((c) => c.id === college.id);
         const updated: CollegeItem = {
@@ -123,6 +137,7 @@ export const CollegeGateway: React.FC = () => {
           ? prev.map((c) => (c.id === college.id ? updated : c))
           : [updated, ...prev];
       });
+      openVerifiedUrlInNewTab(res.verifiedUrl);
     } else if (res.fallbackSearchUrl) {
       setFallbackSearchUrl(res.fallbackSearchUrl);
     }
@@ -131,6 +146,17 @@ export const CollegeGateway: React.FC = () => {
 
   const selectedCollege =
     displayedColleges.find((c) => c.id === activeCollegeId) ?? displayedColleges[0] ?? null;
+
+  const selectedHealed = selectedCollege ? healedMap[selectedCollege.id] : undefined;
+  const selectedWebsiteUrl = selectedCollege
+    ? selectedHealed && isSafeHttpUrl(selectedHealed.url)
+      ? selectedHealed.url
+      : selectedCollege.officialWebsite
+    : '';
+  const selectedDomain = selectedCollege
+    ? selectedHealed?.domain || selectedCollege.verifiedDomain
+    : '';
+  const selectedParentRoot = getParentOfficialRoot(selectedWebsiteUrl);
 
   const directSearchHref =
     fallbackSearchUrl ||
@@ -144,7 +170,7 @@ export const CollegeGateway: React.FC = () => {
         <div className="flex flex-col lg:flex-row lg:items-end justify-between gap-4">
           <div>
             <p className="text-xs font-medium text-emerald-400">
-              Live College &amp; Admission Direct Gateway · Built-in WB Directory + Live Search
+              Live College &amp; Admission Direct Gateway · Built-in WB Directory + Auto-Heal
             </p>
             <h2 className="mt-1 font-display text-2xl sm:text-3xl font-bold text-white">
               West Bengal Colleges &amp; University Portals
@@ -250,6 +276,11 @@ export const CollegeGateway: React.FC = () => {
             ) : (
               displayedColleges.map((college) => {
                 const isSelected = selectedCollege?.id === college.id;
+                const healed = healedMap[college.id];
+                const siteUrl =
+                  healed && isSafeHttpUrl(healed.url) ? healed.url : college.officialWebsite;
+                const siteDomain = healed?.domain || college.verifiedDomain;
+
                 return (
                   <div
                     key={college.id}
@@ -274,18 +305,17 @@ export const CollegeGateway: React.FC = () => {
                         {college.name}
                       </h3>
                       <p className="mt-1 text-xs font-mono text-emerald-400 truncate">
-                        {college.verifiedDomain}
+                        {siteDomain}
                       </p>
                     </div>
 
-                    {/* Direct-Entry Action Buttons on every card */}
                     <div
                       className="flex flex-wrap items-center gap-1.5 border-t border-slate-800/80 pt-2.5"
                       onClick={(e) => e.stopPropagation()}
                     >
-                      {isSafeHttpUrl(college.officialWebsite) && (
+                      {isSafeHttpUrl(siteUrl) && (
                         <a
-                          href={college.officialWebsite}
+                          href={siteUrl}
                           target="_blank"
                           rel="noopener noreferrer"
                           className="inline-flex items-center gap-1 rounded-md bg-slate-800 px-2.5 py-1 text-[11px] font-medium text-cyan-300 hover:bg-cyan-500 hover:text-slate-950 transition-colors whitespace-nowrap"
@@ -328,9 +358,17 @@ export const CollegeGateway: React.FC = () => {
             <div className="lg:col-span-5 glass-panel rounded-2xl p-6 space-y-5 lg:sticky lg:top-20">
               <div className="flex items-start justify-between gap-3 border-b border-slate-800 pb-4">
                 <div>
-                  <p className="text-xs font-medium text-cyan-400">
-                    {selectedCollege.city} · {selectedCollege.type}
-                  </p>
+                  <div className="flex items-center gap-2">
+                    <p className="text-xs font-medium text-cyan-400">
+                      {selectedCollege.city} · {selectedCollege.type}
+                    </p>
+                    {selectedHealed && (
+                      <span className="inline-flex items-center gap-1 text-xs font-medium text-emerald-400">
+                        <CheckCircle2 className="h-3 w-3" aria-hidden="true" />
+                        Auto-Healed
+                      </span>
+                    )}
+                  </div>
                   <h3 className="mt-1 font-display text-xl font-bold text-white">
                     {selectedCollege.name}
                   </h3>
@@ -344,18 +382,18 @@ export const CollegeGateway: React.FC = () => {
               <p className="text-sm text-slate-300 leading-relaxed">{selectedCollege.summary}</p>
 
               <div className="space-y-2.5">
-                {isSafeHttpUrl(selectedCollege.officialWebsite) && (
+                {isSafeHttpUrl(selectedWebsiteUrl) && (
                   <a
-                    href={selectedCollege.officialWebsite}
+                    href={selectedWebsiteUrl}
                     target="_blank"
                     rel="noopener noreferrer"
-                    className="flex items-center justify-between rounded-xl border border-slate-700 bg-slate-900/80 px-4 py-3 text-sm font-medium text-white hover:border-cyan-400 transition-colors"
+                    className="flex items-center justify-between rounded-xl bg-cyan-500 px-4 py-3 text-sm font-semibold text-slate-950 hover:bg-cyan-400 transition-colors"
                   >
                     <span className="flex items-center gap-2.5">
-                      <Globe className="h-4 w-4 text-cyan-400" aria-hidden="true" />
-                      Official Website ({selectedCollege.verifiedDomain})
+                      <Globe className="h-4 w-4" aria-hidden="true" />
+                      Open Direct Portal ({selectedDomain})
                     </span>
-                    <ExternalLink className="h-4 w-4 text-slate-400" aria-hidden="true" />
+                    <ExternalLink className="h-4 w-4" aria-hidden="true" />
                   </a>
                 )}
 
@@ -390,21 +428,12 @@ export const CollegeGateway: React.FC = () => {
                 )}
               </div>
 
-              <div className="pt-2 border-t border-slate-800 flex flex-wrap items-center justify-between gap-3">
-                <a
-                  href={buildGoogleSearchUrl(`${selectedCollege.name} ${selectedCollege.city} admission official portal`)}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="text-xs text-slate-400 hover:text-cyan-300 inline-flex items-center gap-1"
-                >
-                  Open Direct Google Search for this Portal
-                  <ExternalLink className="h-3 w-3" aria-hidden="true" />
-                </a>
+              <div className="pt-2 border-t border-slate-800 space-y-2.5">
                 <button
                   type="button"
-                  onClick={() => handleVerifyCollege(selectedCollege)}
+                  onClick={() => handleAutoHealCollege(selectedCollege, selectedWebsiteUrl)}
                   disabled={verifyingId === selectedCollege.id}
-                  className="inline-flex items-center gap-1.5 rounded-lg border border-slate-700 bg-slate-900 px-3 py-2 text-xs font-medium text-slate-200 hover:border-cyan-400 hover:text-white disabled:opacity-50 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                  className="w-full inline-flex items-center justify-center gap-1.5 rounded-lg border border-slate-700 bg-slate-900 px-3 py-2.5 text-xs font-medium text-slate-200 hover:border-cyan-400 hover:text-white disabled:opacity-50 transition-colors cursor-pointer"
                 >
                   <RefreshCw
                     className={`h-3.5 w-3.5 ${
@@ -413,9 +442,32 @@ export const CollegeGateway: React.FC = () => {
                     aria-hidden="true"
                   />
                   {verifyingId === selectedCollege.id
-                    ? 'Verifying...'
-                    : 'Verify / Refresh Live Link'}
+                    ? 'Finding Latest Official URL...'
+                    : 'Link Changed? Auto-Find Latest Official URL'}
                 </button>
+
+                <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                  {selectedParentRoot && (
+                    <a
+                      href={selectedParentRoot.rootUrl}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="inline-flex items-center gap-1 text-emerald-400 hover:text-emerald-300"
+                    >
+                      <ShieldCheck className="h-3.5 w-3.5" aria-hidden="true" />
+                      Parent Official Root ({selectedParentRoot.rootLabel})
+                    </a>
+                  )}
+                  <a
+                    href={buildGoogleSearchUrl(`${selectedCollege.name} ${selectedCollege.city} admission official portal`)}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="text-slate-400 hover:text-cyan-300 inline-flex items-center gap-1"
+                  >
+                    Google Search
+                    <ExternalLink className="h-3 w-3" aria-hidden="true" />
+                  </a>
+                </div>
               </div>
             </div>
           )}
