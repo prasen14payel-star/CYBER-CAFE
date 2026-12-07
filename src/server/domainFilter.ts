@@ -53,10 +53,8 @@ const OFFICIAL_TLD_PATTERNS = [
 ];
 
 const TRUSTED_OFFICIAL_DOMAINS = [
-  'onlineservices.nsdl.com',
-  'tin-nsdl.com',
+  'onlineservices.proteantech.in',
   'protean-tinpan.com',
-  'egov-nsdl.co.in',
   'utiitsl.com',
   'pan.utiitsl.com',
   'myutiitsl.com',
@@ -77,9 +75,15 @@ const TRUSTED_OFFICIAL_DOMAINS = [
   'wbcsconline.in',
   'wbprb.applythrunet.co.in',
   'prb.wb.gov.in',
+  'wbcap.in',
+  'wbsuexams.net',
+  'cuexam.net',
+  'cuexamwindow.in',
+  'makautexam.net',
+  'makautwb.ac.in',
   'sxccal.edu',
   'scottishchurch.ac.in',
-  'loreto.in',
+  'asutoshcollege.in',
   'heritageit.edu',
   'iem.edu.in',
   'tict.edu.in',
@@ -111,8 +115,7 @@ export function sanitizeOfficialUrl(
     return { valid: false, url: '', domain: '', isOfficial: false };
   }
 
-  // Strip surrounding angle brackets or punctuation from markdown
-  candidate = candidate.replace(/^[<("']+|[>)"'.,;]+$/g, '');
+  candidate = candidate.replace(/^[<("'\[]+|[>)"'.,;\]]+$/g, '');
 
   if (!/^https?:\/\//i.test(candidate)) {
     if (/^[a-z0-9.-]+\.[a-z]{2,}/i.test(candidate) && !candidate.includes(':')) {
@@ -135,7 +138,6 @@ export function sanitizeOfficialUrl(
 
   const host = parsed.hostname.toLowerCase().replace(/^www\./, '');
 
-  // Reject localhost / IP addresses
   if (
     host === 'localhost' ||
     /^\d{1,3}(\.\d{1,3}){3}$/.test(host) ||
@@ -144,12 +146,20 @@ export function sanitizeOfficialUrl(
     return { valid: false, url: '', domain: host, isOfficial: false };
   }
 
-  // Reject grounding redirect wrapper URLs from being displayed as direct official portal links
-  if (host.includes('vertexaisearch.cloud.google.com') || host.includes('google.com')) {
+  // Reject grounding redirect wrapper URLs or search engine pages
+  if (
+    host.includes('vertexaisearch.cloud.google.com') ||
+    host === 'google.com' ||
+    host.endsWith('.google.com')
+  ) {
     return { valid: false, url: '', domain: host, isOfficial: false };
   }
 
-  // Reject known aggregators / unofficial blogs
+  // Reject dead legacy NSDL PAN domain
+  if (host.includes('onlineservices.nsdl.com')) {
+    return { valid: false, url: '', domain: host, isOfficial: false };
+  }
+
   if (BLOCKED_AGGREGATOR_HOSTS.some((blocked) => host.includes(blocked))) {
     return { valid: false, url: '', domain: host, isOfficial: false };
   }
@@ -159,12 +169,10 @@ export function sanitizeOfficialUrl(
     (trusted) => host === trusted || host.endsWith(`.${trusted}`)
   );
 
-  // For colleges/institutions, .ac.in / .edu.in / .edu / .org.in / .gov.in are preferred,
-  // and clean non-aggregator .org / .in college domains are allowed when explicitly marked institutional.
   const isOfficial =
     matchesOfficialTld ||
     matchesTrustedList ||
-    Boolean(options.allowInstitutional && /\.(edu|org|in|co\.in)$/i.test(host));
+    Boolean(options.allowInstitutional && /\.(edu|org|in|co\.in|net)$/i.test(host));
 
   if (!isOfficial) {
     return { valid: false, url: '', domain: host, isOfficial: false };
@@ -181,4 +189,8 @@ export function sanitizeOfficialUrl(
 export function extractUrlsFromText(text: string): string[] {
   const matches = text.match(/https?:\/\/[^\s"'<>)\]]+/gi) ?? [];
   return Array.from(new Set(matches));
+}
+
+export function buildGoogleSearchFallbackUrl(query: string): string {
+  return `https://www.google.com/search?q=${encodeURIComponent(query.trim())}`;
 }

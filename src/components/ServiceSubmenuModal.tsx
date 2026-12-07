@@ -1,7 +1,7 @@
 import React, { useState } from 'react';
 import { X, ExternalLink, RefreshCw, CheckCircle2, FileText } from 'lucide-react';
 import { ServiceCategory, VerifiedLinkResponse } from '../types/portal';
-import { isSafeHttpUrl, verifyLiveLink } from '../services/liveApi';
+import { buildGoogleSearchUrl, isSafeHttpUrl, verifyLiveLink } from '../services/liveApi';
 
 interface ServiceSubmenuModalProps {
   category: ServiceCategory | null;
@@ -13,36 +13,29 @@ export const ServiceSubmenuModal: React.FC<ServiceSubmenuModalProps> = ({
   onClose,
 }) => {
   const [verifyingId, setVerifyingId] = useState<string | null>(null);
-  const [verifiedMap, setVerifiedMap] = useState<Record<string, VerifiedLinkResponse>>({});
-  const [errorMap, setErrorMap] = useState<Record<string, string>>({});
+  const [verifiedMap, setVerifiedMap] = useState<
+    Record<string, VerifiedLinkResponse & { fallbackSearchUrl?: string }>
+  >({});
 
   if (!category) return null;
 
-  const handleVerifyTask = async (taskId: string, title: string, currentUrl: string, queryHint: string) => {
+  const handleVerifyTask = async (
+    taskId: string,
+    title: string,
+    currentUrl: string,
+    queryHint: string
+  ) => {
     setVerifyingId(taskId);
-    setErrorMap((prev) => {
-      const next = { ...prev };
-      delete next[taskId];
-      return next;
+    const res = await verifyLiveLink({
+      serviceName: title,
+      category: category.title,
+      currentUrl,
+      queryHint,
+      allowInstitutional: false,
+      forceRefresh: true,
     });
-    try {
-      const res = await verifyLiveLink({
-        serviceName: title,
-        category: category.title,
-        currentUrl,
-        queryHint,
-        allowInstitutional: false,
-        forceRefresh: true,
-      });
-      setVerifiedMap((prev) => ({ ...prev, [taskId]: res }));
-    } catch (err) {
-      setErrorMap((prev) => ({
-        ...prev,
-        [taskId]: err instanceof Error ? err.message : 'Verification failed.',
-      }));
-    } finally {
-      setVerifyingId(null);
-    }
+    setVerifiedMap((prev) => ({ ...prev, [taskId]: res }));
+    setVerifyingId(null);
   };
 
   return (
@@ -57,7 +50,7 @@ export const ServiceSubmenuModal: React.FC<ServiceSubmenuModalProps> = ({
         <div className="flex items-start justify-between gap-4 border-b border-slate-800 px-6 py-5">
           <div>
             <p className="text-xs font-medium text-cyan-400">
-              Official Citizen Service Menu · Self-Healing Link Engine
+              Official Citizen Service Menu · Direct Action Deep-Links
             </p>
             <h2 id="submenu-title" className="mt-0.5 font-display text-xl sm:text-2xl font-bold text-white">
               {category.title}
@@ -77,10 +70,16 @@ export const ServiceSubmenuModal: React.FC<ServiceSubmenuModalProps> = ({
         <div className="overflow-y-auto divide-y divide-slate-800/80 px-6 py-2">
           {category.tasks.map((task) => {
             const live = verifiedMap[task.id];
-            const activeUrl = live && isSafeHttpUrl(live.verifiedUrl) ? live.verifiedUrl : task.officialUrl;
+            const activeUrl =
+              live && isSafeHttpUrl(live.verifiedUrl) ? live.verifiedUrl : task.officialUrl;
             const activeDomain = live?.domain || task.officialDomain;
-            const docs = live?.requiredDocuments?.length ? live.requiredDocuments : task.requiredDocs;
+            const docs = live?.requiredDocuments?.length
+              ? live.requiredDocuments
+              : task.requiredDocs;
             const isVerifying = verifyingId === task.id;
+            const googleFallbackUrl =
+              live?.fallbackSearchUrl ||
+              buildGoogleSearchUrl(`${task.title} ${task.queryHint} official portal`);
 
             return (
               <div key={task.id} className="py-5 space-y-3">
@@ -91,8 +90,9 @@ export const ServiceSubmenuModal: React.FC<ServiceSubmenuModalProps> = ({
                     </h3>
                     <p className="text-sm text-slate-300">{task.description}</p>
                     <p className="text-xs font-mono text-slate-400">
-                      Official Domain: <span className="text-emerald-400">{activeDomain}</span>
-                      {live && (
+                      Direct Action Domain:{' '}
+                      <span className="text-emerald-400">{activeDomain}</span>
+                      {live?.status === 'verified' && (
                         <span className="ml-2 inline-flex items-center gap-1 text-cyan-300">
                           <CheckCircle2 className="h-3 w-3" aria-hidden="true" />
                           Live Verified
@@ -124,22 +124,31 @@ export const ServiceSubmenuModal: React.FC<ServiceSubmenuModalProps> = ({
                         rel="noopener noreferrer"
                         className="inline-flex items-center gap-1.5 rounded-lg bg-cyan-500 px-3.5 py-2 text-xs font-semibold text-slate-950 hover:bg-cyan-400 transition-colors whitespace-nowrap shrink-0"
                       >
-                        Go to Official Portal (Live Verified)
+                        Go to Official Portal (Direct Action)
                         <ExternalLink className="h-3.5 w-3.5" aria-hidden="true" />
                       </a>
                     )}
                   </div>
                 </div>
 
-                {live?.summary && (
-                  <p className="text-xs text-cyan-200/90 bg-cyan-950/30 border border-cyan-500/20 rounded-lg px-3 py-2">
-                    {live.summary}
-                  </p>
+                {live && live.status === 'fallback' && (
+                  <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-slate-700 bg-slate-900/70 px-3 py-2 text-xs text-slate-300">
+                    <span>{live.summary}</span>
+                    <a
+                      href={googleFallbackUrl}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="inline-flex items-center gap-1 font-semibold text-emerald-400 hover:text-emerald-300 whitespace-nowrap shrink-0"
+                    >
+                      Open Direct Google Search for this Portal
+                      <ExternalLink className="h-3 w-3" aria-hidden="true" />
+                    </a>
+                  </div>
                 )}
 
-                {errorMap[task.id] && (
-                  <p className="text-xs text-rose-300 bg-rose-950/30 border border-rose-500/30 rounded-lg px-3 py-2">
-                    {errorMap[task.id]}
+                {live?.status === 'verified' && live.summary && (
+                  <p className="text-xs text-cyan-200/90 bg-cyan-950/30 border border-cyan-500/20 rounded-lg px-3 py-2">
+                    {live.summary}
                   </p>
                 )}
 

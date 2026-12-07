@@ -1,36 +1,59 @@
-import React, { useState } from 'react';
+import React, { useMemo, useState } from 'react';
 import { Briefcase, Search, RefreshCw, ExternalLink } from 'lucide-react';
 import { INITIAL_JOBS, JOB_CATEGORIES } from '../data/portalData';
 import { GovtJobItem } from '../types/portal';
-import { fetchLiveJobs, isSafeHttpUrl, verifyLiveLink } from '../services/liveApi';
+import {
+  buildGoogleSearchUrl,
+  fetchLiveJobs,
+  isSafeHttpUrl,
+  verifyLiveLink,
+} from '../services/liveApi';
 
 export const GovtJobsHub: React.FC = () => {
   const [activeCategory, setActiveCategory] = useState<string>('All Live Jobs');
   const [searchQuery, setSearchQuery] = useState('');
-  const [jobs, setJobs] = useState<GovtJobItem[]>(INITIAL_JOBS);
+  const [liveJobs, setLiveJobs] = useState<GovtJobItem[] | null>(null);
   const [loading, setLoading] = useState(false);
   const [verifyingId, setVerifyingId] = useState<string | null>(null);
-  const [error, setError] = useState<string | null>(null);
+  const [fallbackSearchUrl, setFallbackSearchUrl] = useState<string | null>(null);
+
+  const displayedJobs = useMemo(() => {
+    const source = liveJobs ?? INITIAL_JOBS;
+    const q = searchQuery.trim().toLowerCase();
+    return source.filter((job) => {
+      const catMatch =
+        activeCategory === 'All Live Jobs' ||
+        job.category.toLowerCase().includes(activeCategory.toLowerCase());
+      const queryMatch =
+        !q ||
+        job.title.toLowerCase().includes(q) ||
+        job.organization.toLowerCase().includes(q) ||
+        job.category.toLowerCase().includes(q);
+      return catMatch && queryMatch;
+    });
+  }, [liveJobs, activeCategory, searchQuery]);
 
   const loadLiveJobs = async (category: string, query: string, forceRefresh = false) => {
     setLoading(true);
-    setError(null);
-    try {
-      const res = await fetchLiveJobs({ category, query, forceRefresh });
-      if (res.jobs.length > 0) {
-        setJobs(res.jobs);
-      } else {
-        setError('No active official recruitment links found for that filter. Try refreshing or selecting All Live Jobs.');
-      }
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Unable to fetch live govt jobs.');
-    } finally {
-      setLoading(false);
+    setFallbackSearchUrl(null);
+    const res = await fetchLiveJobs({ category, query, forceRefresh });
+    if (res.jobs.length > 0) {
+      setLiveJobs(res.jobs);
+      setFallbackSearchUrl(null);
+    } else {
+      setLiveJobs(null);
+      setFallbackSearchUrl(res.fallbackSearchUrl);
     }
+    setLoading(false);
   };
 
   const handleCategoryChange = (cat: string) => {
     setActiveCategory(cat);
+    if (cat === 'All Live Jobs' && !searchQuery.trim()) {
+      setLiveJobs(null);
+      setFallbackSearchUrl(null);
+      return;
+    }
     loadLiveJobs(cat, searchQuery.trim(), false);
   };
 
@@ -41,35 +64,32 @@ export const GovtJobsHub: React.FC = () => {
 
   const handleVerifyJob = async (job: GovtJobItem) => {
     setVerifyingId(job.id);
-    setError(null);
-    try {
-      const res = await verifyLiveLink({
-        serviceName: `${job.title} (${job.organization})`,
-        category: job.category,
-        currentUrl: job.officialApplyUrl,
-        queryHint: `${job.organization} ${job.title} official apply online notification`,
-        allowInstitutional: false,
-        forceRefresh: true,
-      });
-      if (isSafeHttpUrl(res.verifiedUrl)) {
-        setJobs((prev) =>
-          prev.map((j) =>
-            j.id === job.id
-              ? {
-                  ...j,
-                  officialApplyUrl: res.verifiedUrl,
-                  officialDomain: res.domain || j.officialDomain,
-                  summary: res.summary || j.summary,
-                }
-              : j
-          )
+    const res = await verifyLiveLink({
+      serviceName: `${job.title} (${job.organization})`,
+      category: job.category,
+      currentUrl: job.officialApplyUrl,
+      queryHint: `${job.organization} ${job.title} official apply online notification`,
+      allowInstitutional: false,
+      forceRefresh: true,
+    });
+    if (isSafeHttpUrl(res.verifiedUrl)) {
+      setLiveJobs((prev) => {
+        const base = prev ?? INITIAL_JOBS;
+        return base.map((j) =>
+          j.id === job.id
+            ? {
+                ...j,
+                officialApplyUrl: res.verifiedUrl,
+                officialDomain: res.domain || j.officialDomain,
+                summary: res.summary || j.summary,
+              }
+            : j
         );
-      }
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Unable to verify job link.');
-    } finally {
-      setVerifyingId(null);
+      });
+    } else if (res.fallbackSearchUrl) {
+      setFallbackSearchUrl(res.fallbackSearchUrl);
     }
+    setVerifyingId(null);
   };
 
   return (
@@ -132,9 +152,20 @@ export const GovtJobsHub: React.FC = () => {
           })}
         </div>
 
-        {error && (
-          <div className="rounded-xl border border-rose-500/40 bg-rose-950/30 px-4 py-3 text-sm text-rose-200">
-            {error}
+        {fallbackSearchUrl && (
+          <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-slate-700 bg-slate-900/75 px-4 py-3 text-sm">
+            <span className="text-slate-300">
+              Showing official recruitment boards. Need real-time notification search?
+            </span>
+            <a
+              href={fallbackSearchUrl}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-500 px-3.5 py-2 text-xs font-semibold text-slate-950 hover:bg-emerald-400 transition-colors whitespace-nowrap shrink-0"
+            >
+              Open Direct Google Search for this Portal
+              <ExternalLink className="h-3.5 w-3.5" aria-hidden="true" />
+            </a>
           </div>
         )}
 
@@ -146,7 +177,24 @@ export const GovtJobsHub: React.FC = () => {
                   className="glass-surface h-64 rounded-2xl p-5 animate-pulse border border-slate-800"
                 />
               ))
-            : jobs.map((job) => (
+            : displayedJobs.length === 0
+            ? (
+                <div className="md:col-span-2 lg:col-span-3 glass-surface rounded-2xl p-6 text-center space-y-3">
+                  <p className="text-sm text-slate-300">
+                    No matching job board in the quick directory. Open a live Google Search for &ldquo;{searchQuery || activeCategory}&rdquo;.
+                  </p>
+                  <a
+                    href={buildGoogleSearchUrl(`${activeCategory} ${searchQuery} official recruitment gov.in`)}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="inline-flex items-center gap-2 rounded-xl bg-emerald-500 px-4 py-2.5 text-sm font-semibold text-slate-950 hover:bg-emerald-400"
+                  >
+                    Open Direct Google Search for this Portal
+                    <ExternalLink className="h-4 w-4" aria-hidden="true" />
+                  </a>
+                </div>
+              )
+            : displayedJobs.map((job) => (
                 <article
                   key={job.id}
                   className="glass-surface flex flex-col justify-between rounded-2xl p-5 space-y-4"

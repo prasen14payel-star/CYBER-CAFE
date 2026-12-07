@@ -1,6 +1,10 @@
 import { Router, Request, Response } from 'express';
 import { GoogleGenAI, GenerateContentResponse } from '@google/genai';
-import { sanitizeOfficialUrl, extractUrlsFromText } from './domainFilter.ts';
+import {
+  buildGoogleSearchFallbackUrl,
+  extractUrlsFromText,
+  sanitizeOfficialUrl,
+} from './domainFilter.ts';
 
 const MODEL_NAME = 'gemini-2.5-flash';
 const CACHE_TTL_MS = 5 * 60 * 1000;
@@ -23,17 +27,17 @@ function getCached<T>(key: string): T | null {
 }
 
 function setCached<T>(key: string, data: T): void {
-  if (cache.size > 120) {
+  if (cache.size > 150) {
     const oldestKey = cache.keys().next().value;
     if (oldestKey) cache.delete(oldestKey);
   }
   cache.set(key, { data, expiresAt: Date.now() + CACHE_TTL_MS });
 }
 
-function getAiClient(): GoogleGenAI {
-  const apiKey = process.env.GEMINI_API_KEY;
+function getAiClient(): GoogleGenAI | null {
+  const apiKey = process.env.GEMINI_API_KEY || process.env.VITE_GEMINI_API_KEY;
   if (!apiKey) {
-    throw new Error('GEMINI_API_KEY is not configured in server environment.');
+    return null;
   }
   return new GoogleGenAI({
     apiKey,
@@ -45,27 +49,114 @@ function getAiClient(): GoogleGenAI {
   });
 }
 
-function parseJsonPayload<T>(rawText: string | undefined): T | null {
-  if (!rawText) return null;
-  const cleaned = rawText
-    .replace(/^```json\s*/i, '')
-    .replace(/^```\s*/i, '')
-    .replace(/```\s*$/i, '')
-    .trim();
+/**
+ * Bulletproof parser that NEVER throws on plain text / markdown responses from Gemini + Google Search.
+ */
+function safeExtractJson<T>(rawText: string | undefined): T | null {
+  if (!rawText || typeof rawText !== 'string') return null;
 
-  try {
-    return JSON.parse(cleaned) as T;
-  } catch {
-    const objMatch = cleaned.match(/(\{[\s\S]*\}|\[[\s\S]*\])/);
-    if (objMatch) {
+  const trimmed = rawText.trim();
+  if (!trimmed) return null;
+
+  // 1. Try fenced ```json ... ``` blocks first
+  const fencedMatches = trimmed.match(/```(?:json)?\s*([\s\S]*?)```/gi);
+  if (fencedMatches) {
+    for (const block of fencedMatches) {
+      const inner = block.replace(/^```(?:json)?\s*/i, '').replace(/```\s*$/i, '').trim();
       try {
-        return JSON.parse(objMatch[1]) as T;
+        return JSON.parse(inner) as T;
       } catch {
-        return null;
+        // continue trying
       }
     }
-    return null;
   }
+
+  // 2. Try direct parse ONLY if string starts with { or [
+  if (trimmed.startsWith('{') || trimmed.startsWith('[')) {
+    try {
+      return JSON.parse(trimmed) as T;
+    } catch {
+      // continue trying
+    }
+  }
+
+  // 3. Try scanning balanced JSON object/array blocks without ever throwing
+  const firstBrace = trimmed.indexOf('{');
+  const lastBrace = trimmed.lastIndexOf('}');
+  if (firstBrace !== -1 && lastBrace > firstBrace) {
+    try {
+      return JSON.parse(trimmed.slice(firstBrace, lastBrace + 1)) as T;
+    } catch {
+      // fall through to markdown/regex parsing
+    }
+  }
+
+  const firstBracket = trimmed.indexOf('[');
+  const lastBracket = trimmed.lastIndexOf(']');
+  if (firstBracket !== -1 && lastBracket > firstBracket) {
+    try {
+      return JSON.parse(trimmed.slice(firstBracket, lastBracket + 1)) as T;
+    } catch {
+      // fall through
+    }
+  }
+
+  return null;
+}
+
+interface MarkdownParsedLink {
+  title: string;
+  url: string;
+  snippet: string;
+}
+
+/**
+ * Fallback parser for when Gemini + googleSearch replies in prose or markdown instead of JSON.
+ */
+function extractMarkdownLinksAndContext(
+  rawText: string | undefined,
+  allowInstitutional: boolean
+): MarkdownParsedLink[] {
+  if (!rawText) return [];
+  const results: MarkdownParsedLink[] = [];
+  const seenUrls = new Set<string>();
+
+  // Extract [Label](https://...) links
+  const mdLinkRegex = /\[([^\]]{2,100})\]\((https?:\/\/[^)\s]+)\)/gi;
+  let match: RegExpExecArray | null;
+  while ((match = mdLinkRegex.exec(rawText)) !== null) {
+    const label = match[1].trim();
+    const checked = sanitizeOfficialUrl(match[2], { allowInstitutional });
+    if (checked.valid && !seenUrls.has(checked.url)) {
+      seenUrls.add(checked.url);
+      results.push({ title: label, url: checked.url, snippet: '' });
+    }
+  }
+
+  // Extract bare URLs from lines with surrounding text
+  const lines = rawText.split(/\r?\n/);
+  for (const line of lines) {
+    const urls = extractUrlsFromText(line);
+    for (const rawUrl of urls) {
+      const checked = sanitizeOfficialUrl(rawUrl, { allowInstitutional });
+      if (checked.valid && !seenUrls.has(checked.url)) {
+        seenUrls.add(checked.url);
+        const cleanSnippet = line
+          .replace(rawUrl, '')
+          .replace(/[*_`#[\]()]/g, ' ')
+          .replace(/\s+/g, ' ')
+          .trim()
+          .slice(0, 140);
+        results.push({
+          title: cleanSnippet || checked.domain,
+          url: checked.url,
+          snippet: cleanSnippet,
+        });
+      }
+    }
+  }
+
+  return results;
 }
 
 interface GroundingSource {
@@ -87,7 +178,6 @@ function extractOfficialGroundingSources(
     const title = chunk?.web?.title || '';
     if (!uri) continue;
 
-    // Grounding chunks may sometimes hold redirect URIs while title holds the domain
     const checked = sanitizeOfficialUrl(uri, { allowInstitutional });
     if (checked.valid && !seen.has(checked.url)) {
       seen.add(checked.url);
@@ -101,77 +191,73 @@ function extractOfficialGroundingSources(
   return results;
 }
 
-function getFriendlyError(err: unknown): { status: number; message: string } {
-  const msg = err instanceof Error ? err.message : String(err);
-  if (msg.includes('GEMINI_API_KEY')) {
-    return {
-      status: 503,
-      message: 'Gemini API key is missing. Add GEMINI_API_KEY in Settings > Secrets.',
-    };
-  }
-  if (msg.includes('403') || msg.includes('PERMISSION_DENIED') || msg.includes('API_KEY_INVALID')) {
-    return {
-      status: 403,
-      message: 'Gemini API key is invalid or unauthorized. Please verify GEMINI_API_KEY in Settings > Secrets.',
-    };
-  }
-  if (msg.includes('429') || msg.includes('RESOURCE_EXHAUSTED')) {
-    return {
-      status: 429,
-      message: 'Search verification quota temporarily reached. Please retry in a few moments.',
-    };
-  }
-  return {
-    status: 500,
-    message: 'Unable to complete live verification right now. Please try again.',
-  };
-}
-
 export const geminiRouter = Router();
 
 // 1. Self-Healing Live Link Engine
 geminiRouter.post('/verify-link', async (req: Request, res: Response) => {
-  try {
-    const serviceName = typeof req.body?.serviceName === 'string' ? req.body.serviceName.trim().slice(0, 140) : '';
-    const category = typeof req.body?.category === 'string' ? req.body.category.trim().slice(0, 100) : '';
-    const currentUrl = typeof req.body?.currentUrl === 'string' ? req.body.currentUrl.trim().slice(0, 300) : '';
-    const queryHint = typeof req.body?.queryHint === 'string' ? req.body.queryHint.trim().slice(0, 200) : '';
-    const allowInstitutional = Boolean(req.body?.allowInstitutional);
-    const forceRefresh = Boolean(req.body?.forceRefresh);
+  const serviceName =
+    typeof req.body?.serviceName === 'string' ? req.body.serviceName.trim().slice(0, 140) : '';
+  const category =
+    typeof req.body?.category === 'string' ? req.body.category.trim().slice(0, 100) : '';
+  const currentUrl =
+    typeof req.body?.currentUrl === 'string' ? req.body.currentUrl.trim().slice(0, 300) : '';
+  const queryHint =
+    typeof req.body?.queryHint === 'string' ? req.body.queryHint.trim().slice(0, 200) : '';
+  const allowInstitutional = Boolean(req.body?.allowInstitutional);
+  const forceRefresh = Boolean(req.body?.forceRefresh);
 
-    if (!serviceName) {
-      res.status(400).json({ error: 'serviceName is required.' });
+  if (!serviceName) {
+    res.status(400).json({ error: 'serviceName is required.' });
+    return;
+  }
+
+  const fallbackSearchUrl = buildGoogleSearchFallbackUrl(
+    `${serviceName} ${queryHint || category} official portal`
+  );
+  const fallbackSanitized = sanitizeOfficialUrl(currentUrl, { allowInstitutional: true });
+
+  const buildGracefulFallback = (note: string) => ({
+    verifiedUrl: fallbackSanitized.valid ? fallbackSanitized.url : '',
+    domain: fallbackSanitized.domain,
+    title: serviceName,
+    summary: note,
+    requiredDocuments: [],
+    officialSources: [],
+    status: 'fallback' as const,
+    fallbackSearchUrl,
+    verifiedAt: new Date().toISOString(),
+  });
+
+  const cacheKey = `verify:${serviceName.toLowerCase()}:${category.toLowerCase()}`;
+  if (!forceRefresh) {
+    const cached = getCached<Record<string, unknown>>(cacheKey);
+    if (cached) {
+      res.json(cached);
       return;
     }
+  }
 
-    const cacheKey = `verify:${serviceName.toLowerCase()}:${category.toLowerCase()}`;
-    if (!forceRefresh) {
-      const cached = getCached<Record<string, unknown>>(cacheKey);
-      if (cached) {
-        res.json(cached);
-        return;
-      }
-    }
+  const ai = getAiClient();
+  if (!ai) {
+    res.json(
+      buildGracefulFallback(
+        'Live AI search unavailable right now. Use the direct official portal or Google Search button.'
+      )
+    );
+    return;
+  }
 
-    const ai = getAiClient();
-    const prompt = `You are the Self-Healing Live Link Engine for an Indian Cyber Café portal in West Bengal.
-Find the CURRENT, ACTIVE, OFFICIAL portal URL using Google Search for:
+  try {
+    const prompt = `Find the CURRENT, ACTIVE, OFFICIAL Indian government or institutional portal URL using Google Search for:
 Service: "${serviceName}"
 Category: "${category}"
-Context Hint: "${queryHint || 'West Bengal / India official government or university portal'}"
-Known Fallback URL: "${currentUrl}"
+Context: "${queryHint || 'West Bengal / India official portal'}"
+Current Reference URL: "${currentUrl}"
 
-CRITICAL RULES:
-1. Return ONLY official government, statutory, PSU, or university/college domains (.gov.in, .nic.in, .ac.in, .edu.in, .org.in, or official entities like onlineservices.nsdl.com, pan.utiitsl.com, wbsedcl.in, ibps.in).
-2. NEVER return third-party blogs, YouTube, news sites, or aggregators (no sarkariresult, testbook, collegedunia, shiksha, etc.).
-3. Verify the active URL in 2025/2026 (many portals moved, e.g., nvsp.in -> voters.eci.gov.in, incometaxindiaefiling.gov.in -> incometax.gov.in).
-4. Respond strictly as valid JSON (no markdown commentary) with this exact structure:
-{
-  "verifiedUrl": "https://...",
-  "title": "Official Portal Name",
-  "summary": "1-sentence verification note about what this portal handles and current active path.",
-  "requiredDocuments": ["Doc 1", "Doc 2"]
-}`;
+Rules:
+- Return ONLY official domains (.gov.in, .nic.in, .ac.in, .edu.in, .org.in, onlineservices.proteantech.in, pan.utiitsl.com, wbsedcl.in, ibps.in, wbpds.wb.gov.in, wbcap.in).
+- NEVER return blogs, news sites, or dead domains like onlineservices.nsdl.com.
+- Reply as JSON if possible: {"verifiedUrl":"https://...","title":"...","summary":"...","requiredDocuments":["..."]}`;
 
     const response = await ai.models.generateContent({
       model: MODEL_NAME,
@@ -181,7 +267,7 @@ CRITICAL RULES:
       },
     });
 
-    const parsed = parseJsonPayload<{
+    const parsed = safeExtractJson<{
       verifiedUrl?: string;
       title?: string;
       summary?: string;
@@ -189,18 +275,12 @@ CRITICAL RULES:
     }>(response.text);
 
     const groundingSources = extractOfficialGroundingSources(response, allowInstitutional);
+    const mdLinks = extractMarkdownLinksAndContext(response.text, allowInstitutional);
 
     let sanitized = sanitizeOfficialUrl(parsed?.verifiedUrl, { allowInstitutional });
 
-    // If model JSON URL failed strict check, look at extracted URLs in raw text or grounding sources
-    if (!sanitized.valid && response.text) {
-      for (const candidateUrl of extractUrlsFromText(response.text)) {
-        const check = sanitizeOfficialUrl(candidateUrl, { allowInstitutional });
-        if (check.valid) {
-          sanitized = check;
-          break;
-        }
-      }
+    if (!sanitized.valid && mdLinks.length > 0) {
+      sanitized = sanitizeOfficialUrl(mdLinks[0].url, { allowInstitutional });
     }
     if (!sanitized.valid && groundingSources.length > 0) {
       sanitized = {
@@ -211,77 +291,83 @@ CRITICAL RULES:
       };
     }
 
-    const fallbackSanitized = sanitizeOfficialUrl(currentUrl, { allowInstitutional: true });
     const finalUrl = sanitized.valid ? sanitized.url : fallbackSanitized.valid ? fallbackSanitized.url : '';
     const finalDomain = sanitized.valid ? sanitized.domain : fallbackSanitized.domain;
+
+    const cleanSummary =
+      parsed?.summary ||
+      (response.text && !response.text.trim().startsWith('{')
+        ? response.text.replace(/[*_`#]/g, '').replace(/\s+/g, ' ').trim().slice(0, 180)
+        : '') ||
+      (sanitized.valid
+        ? `Verified active official portal (${finalDomain}).`
+        : 'Using verified direct portal link.');
 
     const result = {
       verifiedUrl: finalUrl,
       domain: finalDomain,
       title: parsed?.title || serviceName,
-      summary:
-        parsed?.summary ||
-        (sanitized.valid
-          ? `Verified official domain (${finalDomain}) via live search.`
-          : 'Using pre-verified official portal address.'),
+      summary: cleanSummary,
       requiredDocuments: Array.isArray(parsed?.requiredDocuments) ? parsed.requiredDocuments.slice(0, 6) : [],
       officialSources: groundingSources.slice(0, 4),
       status: sanitized.valid ? 'verified' : 'fallback',
+      fallbackSearchUrl,
       verifiedAt: new Date().toISOString(),
     };
 
     setCached(cacheKey, result);
     res.json(result);
-  } catch (err) {
-    const { status, message } = getFriendlyError(err);
-    res.status(status).json({ error: message });
+  } catch {
+    res.json(
+      buildGracefulFallback(
+        'Live search limit reached or unavailable. Use the direct official link or Google Search below.'
+      )
+    );
   }
 });
 
 // 2. Live College & Admission Direct Gateway
 geminiRouter.post('/colleges', async (req: Request, res: Response) => {
-  try {
-    const query = typeof req.body?.query === 'string' ? req.body.query.trim().slice(0, 120) : '';
-    const city = typeof req.body?.city === 'string' ? req.body.city.trim().slice(0, 80) : '';
-    const forceRefresh = Boolean(req.body?.forceRefresh);
+  const query = typeof req.body?.query === 'string' ? req.body.query.trim().slice(0, 120) : '';
+  const city = typeof req.body?.city === 'string' ? req.body.city.trim().slice(0, 80) : '';
+  const forceRefresh = Boolean(req.body?.forceRefresh);
 
-    const searchTarget = [query, city].filter(Boolean).join(' ') || 'West Bengal Barasat Kolkata Krishnanagar Burdwan Kalyani';
-    const cacheKey = `colleges:${searchTarget.toLowerCase()}`;
+  const searchTarget = [query, city].filter(Boolean).join(' ') || 'West Bengal colleges universities';
+  const fallbackSearchUrl = buildGoogleSearchFallbackUrl(
+    `${searchTarget} official website admission portal ac.in edu.in`
+  );
 
-    if (!forceRefresh) {
-      const cached = getCached<Record<string, unknown>>(cacheKey);
-      if (cached) {
-        res.json(cached);
-        return;
-      }
+  const cacheKey = `colleges:${searchTarget.toLowerCase()}`;
+  if (!forceRefresh) {
+    const cached = getCached<Record<string, unknown>>(cacheKey);
+    if (cached) {
+      res.json(cached);
+      return;
     }
+  }
 
-    const ai = getAiClient();
-    const prompt = `You are the Live College & Admission Gateway for West Bengal, India.
-Using Google Search, find 6 real, prominent Government and Private colleges or universities matching: "${searchTarget}".
-For each college, find its REAL, CURRENTLY ACTIVE official URLs:
+  const ai = getAiClient();
+  if (!ai) {
+    res.json({
+      colleges: [],
+      sources: [],
+      fallbackSearchUrl,
+      fallbackMode: true,
+      fetchedAt: new Date().toISOString(),
+    });
+    return;
+  }
+
+  try {
+    const prompt = `Search for real Government, Government-Aided, State University, and Private colleges in West Bengal / India matching: "${searchTarget}".
+Return up to 6 matching institutions with their CURRENT official URLs:
 1. Official Website URL
-2. Latest Admission Portal URL (or WB CAP / University admission link if applicable, else official admission page)
+2. Latest Admission Portal URL (or https://wbcap.in/ if under WB CAP centralized UG admission)
 3. Online Fees Payment or Student Login Portal URL
 
-CRITICAL RULES:
-- Include only genuine .ac.in, .edu.in, .gov.in, .org.in, or official college domains.
-- NEVER include aggregator websites (no collegedunia, shiksha, careers360, getmyuni, justdial, etc.).
-- Respond strictly as valid JSON matching:
-{
-  "colleges": [
-    {
-      "name": "Full College Name",
-      "city": "City / District",
-      "type": "Government" | "Government-Aided" | "Private" | "State University",
-      "affiliatedTo": "University Name",
-      "officialWebsite": "https://...",
-      "admissionPortal": "https://...",
-      "feesOrLoginPortal": "https://...",
-      "summary": "Short 1-line note on UG/PG courses & admission mode."
-    }
-  ]
-}`;
+Use ONLY real .ac.in, .edu.in, .gov.in, .org.in, or official college domains (never collegedunia, shiksha, careers360, etc.).
+Format as JSON:
+{"colleges":[{"name":"...","city":"...","type":"Government|Government-Aided|Private|State University","affiliatedTo":"...","officialWebsite":"https://...","admissionPortal":"https://...","feesOrLoginPortal":"https://...","summary":"..."}]}`;
 
     const response = await ai.models.generateContent({
       model: MODEL_NAME,
@@ -302,8 +388,12 @@ CRITICAL RULES:
       summary?: string;
     }
 
-    const parsed = parseJsonPayload<{ colleges?: RawCollege[] }>(response.text);
-    const rawList = Array.isArray(parsed?.colleges) ? parsed.colleges : [];
+    const parsed = safeExtractJson<{ colleges?: RawCollege[] } | RawCollege[]>(response.text);
+    const rawList: RawCollege[] = Array.isArray(parsed)
+      ? parsed
+      : Array.isArray(parsed?.colleges)
+      ? parsed.colleges
+      : [];
 
     const colleges = rawList
       .map((item, idx) => {
@@ -314,23 +404,44 @@ CRITICAL RULES:
         const fees = sanitizeOfficialUrl(item.feesOrLoginPortal, { allowInstitutional: true });
 
         return {
-          id: `col-${idx}-${site.domain}`,
+          id: `col-live-${idx}-${site.domain}`,
           name: item.name,
           city: item.city || city || 'West Bengal',
-          type: item.type || 'Government-Aided',
+          type: item.type || 'College / University',
           affiliatedTo: item.affiliatedTo || 'West Bengal Higher Education',
           officialWebsite: site.url,
           admissionPortal: adm.valid ? adm.url : site.url,
           feesOrLoginPortal: fees.valid ? fees.url : site.url,
           verifiedDomain: site.domain,
-          summary: item.summary || 'Official UG/PG admissions and student services portal.',
+          summary: item.summary || 'Official website, admissions, and student fees portal.',
         };
       })
       .filter((x): x is NonNullable<typeof x> => x !== null);
 
+    // If Gemini responded in prose/markdown instead of JSON, extract official links gracefully
+    if (colleges.length === 0) {
+      const mdLinks = extractMarkdownLinksAndContext(response.text, true);
+      mdLinks.slice(0, 6).forEach((link, idx) => {
+        colleges.push({
+          id: `col-md-${idx}-${Date.now()}`,
+          name: link.title || `${searchTarget} Official Portal`,
+          city: city || 'West Bengal',
+          type: 'Verified Portal',
+          affiliatedTo: 'Official Institutional Link',
+          officialWebsite: link.url,
+          admissionPortal: link.url,
+          feesOrLoginPortal: link.url,
+          verifiedDomain: new URL(link.url).hostname.replace(/^www\./, ''),
+          summary: link.snippet || 'Official institution portal found via Google Search.',
+        });
+      });
+    }
+
     const payload = {
       colleges,
       sources: extractOfficialGroundingSources(response, true).slice(0, 5),
+      fallbackSearchUrl,
+      fallbackMode: colleges.length === 0,
       fetchedAt: new Date().toISOString(),
     };
 
@@ -338,55 +449,56 @@ CRITICAL RULES:
       setCached(cacheKey, payload);
     }
     res.json(payload);
-  } catch (err) {
-    const { status, message } = getFriendlyError(err);
-    res.status(status).json({ error: message });
+  } catch {
+    res.json({
+      colleges: [],
+      sources: [],
+      fallbackSearchUrl,
+      fallbackMode: true,
+      fetchedAt: new Date().toISOString(),
+    });
   }
 });
 
 // 3. Live Latest Govt Jobs Hub
 geminiRouter.post('/jobs', async (req: Request, res: Response) => {
+  const category =
+    typeof req.body?.category === 'string' ? req.body.category.trim().slice(0, 80) : 'All Live Jobs';
+  const query = typeof req.body?.query === 'string' ? req.body.query.trim().slice(0, 120) : '';
+  const forceRefresh = Boolean(req.body?.forceRefresh);
+
+  const fallbackSearchUrl = buildGoogleSearchFallbackUrl(
+    `${category} ${query} official recruitment notification gov.in nic.in`
+  );
+
+  const cacheKey = `jobs:${category.toLowerCase()}:${query.toLowerCase()}`;
+  if (!forceRefresh) {
+    const cached = getCached<Record<string, unknown>>(cacheKey);
+    if (cached) {
+      res.json(cached);
+      return;
+    }
+  }
+
+  const ai = getAiClient();
+  if (!ai) {
+    res.json({
+      jobs: [],
+      sources: [],
+      fallbackSearchUrl,
+      fallbackMode: true,
+      fetchedAt: new Date().toISOString(),
+    });
+    return;
+  }
+
   try {
-    const category = typeof req.body?.category === 'string' ? req.body.category.trim().slice(0, 80) : 'All Live Jobs';
-    const query = typeof req.body?.query === 'string' ? req.body.query.trim().slice(0, 120) : '';
-    const forceRefresh = Boolean(req.body?.forceRefresh);
-
-    const cacheKey = `jobs:${category.toLowerCase()}:${query.toLowerCase()}`;
-    if (!forceRefresh) {
-      const cached = getCached<Record<string, unknown>>(cacheKey);
-      if (cached) {
-        res.json(cached);
-        return;
-      }
-    }
-
-    const ai = getAiClient();
-    const prompt = `You are the Live Govt Jobs Hub for an Indian Cyber Café in West Bengal.
-Using Google Search, find 6 active or recently announced Indian Central & West Bengal Government recruitment notifications for:
+    const prompt = `Search for 6 active Indian Central & West Bengal Government recruitment notifications for:
 Category: "${category}"
-Search Filter: "${query || 'latest active recruitment 2026 West Bengal India'}"
-
-CRITICAL RULES:
-- Return ONLY official recruitment/commission URLs (.gov.in, .nic.in, .org.in, wbbpe.org, ibps.in, sbi.co.in, ssc.gov.in, rrbcdg.gov.in, psc.wb.gov.in, prb.wb.gov.in).
-- NEVER return aggregator websites (no sarkariresult, freejobalert, testbook, adda247, jagranjosh, etc.).
-- Include realistic photo & signature KB specifications required for online form fill-up.
-- Respond strictly as valid JSON:
-{
-  "jobs": [
-    {
-      "title": "Recruitment Post / Exam Name",
-      "organization": "Official Board / Department",
-      "category": "${category === 'All Live Jobs' ? 'SSC / Railway / WBPSC / WB Police / Teaching / Bank' : category}",
-      "vacancies": "e.g., 1,250 Posts or Check Notification",
-      "lastDate": "DD MMM YYYY or Ongoing",
-      "qualification": "e.g., 10th Pass / Graduate / B.Ed",
-      "photoSpec": "e.g., 20KB - 50KB (3.5x4.5 cm)",
-      "signatureSpec": "e.g., 10KB - 20KB (3.5x1.5 cm)",
-      "officialApplyUrl": "https://...",
-      "summary": "Brief eligibility and application fee summary."
-    }
-  ]
-}`;
+Query: "${query || 'latest active recruitment 2026 West Bengal India'}"
+Return ONLY official recruitment URLs (.gov.in, .nic.in, .org.in, wbbpe.org, ibps.in, ssc.gov.in, rrbapply.gov.in, psc.wb.gov.in, prb.wb.gov.in).
+Format as JSON:
+{"jobs":[{"title":"...","organization":"...","category":"...","vacancies":"...","lastDate":"...","qualification":"...","photoSpec":"...","signatureSpec":"...","officialApplyUrl":"https://...","summary":"..."}]}`;
 
     const response = await ai.models.generateContent({
       model: MODEL_NAME,
@@ -409,8 +521,12 @@ CRITICAL RULES:
       summary?: string;
     }
 
-    const parsed = parseJsonPayload<{ jobs?: RawJob[] }>(response.text);
-    const rawJobs = Array.isArray(parsed?.jobs) ? parsed.jobs : [];
+    const parsed = safeExtractJson<{ jobs?: RawJob[] } | RawJob[]>(response.text);
+    const rawJobs: RawJob[] = Array.isArray(parsed)
+      ? parsed
+      : Array.isArray(parsed?.jobs)
+      ? parsed.jobs
+      : [];
 
     const jobs = rawJobs
       .map((item, idx) => {
@@ -418,7 +534,7 @@ CRITICAL RULES:
         if (!checked.valid || !item.title) return null;
 
         return {
-          id: `job-${idx}-${checked.domain}`,
+          id: `job-live-${idx}-${checked.domain}`,
           title: item.title,
           organization: item.organization || 'Government Recruitment Board',
           category: item.category || category,
@@ -434,9 +550,31 @@ CRITICAL RULES:
       })
       .filter((x): x is NonNullable<typeof x> => x !== null);
 
+    if (jobs.length === 0) {
+      const mdLinks = extractMarkdownLinksAndContext(response.text, false);
+      mdLinks.slice(0, 6).forEach((link, idx) => {
+        jobs.push({
+          id: `job-md-${idx}-${Date.now()}`,
+          title: link.title || `${category} Official Notification`,
+          organization: new URL(link.url).hostname.replace(/^www\./, ''),
+          category,
+          vacancies: 'Check Official Notice',
+          lastDate: 'Verify on Portal',
+          qualification: 'As per notification',
+          photoSpec: '20KB - 50KB (3.5x4.5 cm)',
+          signatureSpec: '10KB - 20KB (White BG)',
+          officialApplyUrl: link.url,
+          officialDomain: new URL(link.url).hostname.replace(/^www\./, ''),
+          summary: link.snippet || 'Official government recruitment link retrieved via Google Search.',
+        });
+      });
+    }
+
     const payload = {
       jobs,
       sources: extractOfficialGroundingSources(response, false).slice(0, 5),
+      fallbackSearchUrl,
+      fallbackMode: jobs.length === 0,
       fetchedAt: new Date().toISOString(),
     };
 
@@ -444,51 +582,55 @@ CRITICAL RULES:
       setCached(cacheKey, payload);
     }
     res.json(payload);
-  } catch (err) {
-    const { status, message } = getFriendlyError(err);
-    res.status(status).json({ error: message });
+  } catch {
+    res.json({
+      jobs: [],
+      sources: [],
+      fallbackSearchUrl,
+      fallbackMode: true,
+      fetchedAt: new Date().toISOString(),
+    });
   }
 });
 
 // 4. Live New Govt Schemes, Cards & Services Auto-Finder
 geminiRouter.post('/schemes', async (req: Request, res: Response) => {
+  const scope = typeof req.body?.scope === 'string' ? req.body.scope.trim().slice(0, 60) : 'All';
+  const query = typeof req.body?.query === 'string' ? req.body.query.trim().slice(0, 120) : '';
+  const forceRefresh = Boolean(req.body?.forceRefresh);
+
+  const fallbackSearchUrl = buildGoogleSearchFallbackUrl(
+    `${scope} ${query} West Bengal India government scheme official portal gov.in`
+  );
+
+  const cacheKey = `schemes:${scope.toLowerCase()}:${query.toLowerCase()}`;
+  if (!forceRefresh) {
+    const cached = getCached<Record<string, unknown>>(cacheKey);
+    if (cached) {
+      res.json(cached);
+      return;
+    }
+  }
+
+  const ai = getAiClient();
+  if (!ai) {
+    res.json({
+      schemes: [],
+      sources: [],
+      fallbackSearchUrl,
+      fallbackMode: true,
+      fetchedAt: new Date().toISOString(),
+    });
+    return;
+  }
+
   try {
-    const scope = typeof req.body?.scope === 'string' ? req.body.scope.trim().slice(0, 60) : 'All';
-    const query = typeof req.body?.query === 'string' ? req.body.query.trim().slice(0, 120) : '';
-    const forceRefresh = Boolean(req.body?.forceRefresh);
-
-    const cacheKey = `schemes:${scope.toLowerCase()}:${query.toLowerCase()}`;
-    if (!forceRefresh) {
-      const cached = getCached<Record<string, unknown>>(cacheKey);
-      if (cached) {
-        res.json(cached);
-        return;
-      }
-    }
-
-    const ai = getAiClient();
-    const prompt = `You are the Live New Govt Schemes, Cards & Services Finder for citizens in West Bengal, India.
-Using Google Search, find 6 active or newly launched West Bengal State & Central Government welfare schemes, digital cards, or citizen portals matching:
+    const prompt = `Search for 6 active West Bengal State & Central Government citizen schemes or digital cards matching:
 Scope: "${scope}"
-Search Query: "${query || 'new West Bengal and Central Government schemes citizen cards 2025 2026'}"
-
-CRITICAL RULES:
-- Return ONLY official government URLs (.gov.in, .nic.in, .org.in, krishakbandhu.net).
-- NEVER return blogs, YouTube, news portals, or third-party sites.
-- Respond strictly as valid JSON:
-{
-  "schemes": [
-    {
-      "name": "Scheme or Card Name",
-      "department": "Ministry / WB Department",
-      "scope": "West Bengal" | "Central Govt",
-      "benefit": "Financial assistance / health / subsidy summary",
-      "eligibility": "Who can apply",
-      "documents": ["Aadhaar Card", "Bank Passbook", "Ration Card"],
-      "officialApplyUrl": "https://..."
-    }
-  ]
-}`;
+Query: "${query || 'new West Bengal Central Government schemes citizen cards 2025 2026'}"
+Return ONLY official government URLs (.gov.in, .nic.in, .org.in, krishakbandhu.net, wbpds.wb.gov.in).
+Format as JSON:
+{"schemes":[{"name":"...","department":"...","scope":"West Bengal|Central Govt","benefit":"...","eligibility":"...","documents":["..."],"officialApplyUrl":"https://..."}]}`;
 
     const response = await ai.models.generateContent({
       model: MODEL_NAME,
@@ -508,8 +650,12 @@ CRITICAL RULES:
       officialApplyUrl?: string;
     }
 
-    const parsed = parseJsonPayload<{ schemes?: RawScheme[] }>(response.text);
-    const rawSchemes = Array.isArray(parsed?.schemes) ? parsed.schemes : [];
+    const parsed = safeExtractJson<{ schemes?: RawScheme[] } | RawScheme[]>(response.text);
+    const rawSchemes: RawScheme[] = Array.isArray(parsed)
+      ? parsed
+      : Array.isArray(parsed?.schemes)
+      ? parsed.schemes
+      : [];
 
     const schemes = rawSchemes
       .map((item, idx) => {
@@ -517,22 +663,46 @@ CRITICAL RULES:
         if (!checked.valid || !item.name) return null;
 
         return {
-          id: `sch-${idx}-${checked.domain}`,
+          id: `sch-live-${idx}-${checked.domain}`,
           name: item.name,
           department: item.department || 'Government of India / West Bengal',
-          scope: item.scope === 'Central Govt' ? 'Central Govt' : 'West Bengal',
-          benefit: item.benefit || 'Direct benefit transfer / official digital card service.',
-          eligibility: item.eligibility || 'Eligible Indian / West Bengal residents.',
-          documents: Array.isArray(item.documents) ? item.documents.slice(0, 6) : ['Aadhaar Card', 'Mobile Number'],
+          scope: (item.scope === 'Central Govt' ? 'Central Govt' : 'West Bengal') as
+            | 'West Bengal'
+            | 'Central Govt',
+          benefit: item.benefit || 'Official citizen welfare & digital card portal.',
+          eligibility: item.eligibility || 'Eligible citizens of India / West Bengal.',
+          documents: Array.isArray(item.documents)
+            ? item.documents.slice(0, 6)
+            : ['Aadhaar Card', 'Mobile Number'],
           officialApplyUrl: checked.url,
           officialDomain: checked.domain,
         };
       })
       .filter((x): x is NonNullable<typeof x> => x !== null);
 
+    if (schemes.length === 0) {
+      const mdLinks = extractMarkdownLinksAndContext(response.text, false);
+      mdLinks.slice(0, 6).forEach((link, idx) => {
+        const domain = new URL(link.url).hostname.replace(/^www\./, '');
+        schemes.push({
+          id: `sch-md-${idx}-${Date.now()}`,
+          name: link.title || `${scope} Official Scheme Portal`,
+          department: domain,
+          scope: scope === 'Central Govt' ? 'Central Govt' : 'West Bengal',
+          benefit: link.snippet || 'Official government portal retrieved via Google Search.',
+          eligibility: 'Verify eligibility on the official portal.',
+          documents: ['Aadhaar Card', 'Mobile Number'],
+          officialApplyUrl: link.url,
+          officialDomain: domain,
+        });
+      });
+    }
+
     const payload = {
       schemes,
       sources: extractOfficialGroundingSources(response, false).slice(0, 5),
+      fallbackSearchUrl,
+      fallbackMode: schemes.length === 0,
       fetchedAt: new Date().toISOString(),
     };
 
@@ -540,8 +710,13 @@ CRITICAL RULES:
       setCached(cacheKey, payload);
     }
     res.json(payload);
-  } catch (err) {
-    const { status, message } = getFriendlyError(err);
-    res.status(status).json({ error: message });
+  } catch {
+    res.json({
+      schemes: [],
+      sources: [],
+      fallbackSearchUrl,
+      fallbackMode: true,
+      fetchedAt: new Date().toISOString(),
+    });
   }
 });

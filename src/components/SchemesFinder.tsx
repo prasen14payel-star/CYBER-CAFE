@@ -1,42 +1,63 @@
-import React, { useState } from 'react';
+import React, { useMemo, useState } from 'react';
 import { Sparkles, Search, RefreshCw, ExternalLink } from 'lucide-react';
 import { INITIAL_SCHEMES } from '../data/portalData';
 import { GovtSchemeItem } from '../types/portal';
-import { fetchLiveSchemes, isSafeHttpUrl, verifyLiveLink } from '../services/liveApi';
+import {
+  buildGoogleSearchUrl,
+  fetchLiveSchemes,
+  isSafeHttpUrl,
+  verifyLiveLink,
+} from '../services/liveApi';
 
 const SCOPES = ['All', 'West Bengal', 'Central Govt'] as const;
 
 export const SchemesFinder: React.FC = () => {
   const [scope, setScope] = useState<string>('All');
   const [query, setQuery] = useState('');
-  const [schemes, setSchemes] = useState<GovtSchemeItem[]>(INITIAL_SCHEMES);
+  const [liveSchemes, setLiveSchemes] = useState<GovtSchemeItem[] | null>(null);
   const [loading, setLoading] = useState(false);
   const [verifyingId, setVerifyingId] = useState<string | null>(null);
-  const [error, setError] = useState<string | null>(null);
+  const [fallbackSearchUrl, setFallbackSearchUrl] = useState<string | null>(null);
+
+  const displayedSchemes = useMemo(() => {
+    const source = liveSchemes ?? INITIAL_SCHEMES;
+    const q = query.trim().toLowerCase();
+    return source.filter((s) => {
+      const scopeMatch = scope === 'All' || s.scope === scope;
+      const queryMatch =
+        !q ||
+        s.name.toLowerCase().includes(q) ||
+        s.department.toLowerCase().includes(q) ||
+        s.benefit.toLowerCase().includes(q);
+      return scopeMatch && queryMatch;
+    });
+  }, [liveSchemes, scope, query]);
 
   const loadSchemes = async (nextScope: string, searchText: string, forceRefresh = false) => {
     setLoading(true);
-    setError(null);
-    try {
-      const res = await fetchLiveSchemes({
-        scope: nextScope,
-        query: searchText,
-        forceRefresh,
-      });
-      if (res.schemes.length > 0) {
-        setSchemes(res.schemes);
-      } else {
-        setError('No official government scheme portals matched that search. Try a broader term.');
-      }
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Unable to fetch government schemes.');
-    } finally {
-      setLoading(false);
+    setFallbackSearchUrl(null);
+    const res = await fetchLiveSchemes({
+      scope: nextScope,
+      query: searchText,
+      forceRefresh,
+    });
+    if (res.schemes.length > 0) {
+      setLiveSchemes(res.schemes);
+      setFallbackSearchUrl(null);
+    } else {
+      setLiveSchemes(null);
+      setFallbackSearchUrl(res.fallbackSearchUrl);
     }
+    setLoading(false);
   };
 
   const handleScopeChange = (nextScope: string) => {
     setScope(nextScope);
+    if (nextScope === 'All' && !query.trim()) {
+      setLiveSchemes(null);
+      setFallbackSearchUrl(null);
+      return;
+    }
     loadSchemes(nextScope, query.trim(), false);
   };
 
@@ -47,34 +68,31 @@ export const SchemesFinder: React.FC = () => {
 
   const handleVerifyScheme = async (scheme: GovtSchemeItem) => {
     setVerifyingId(scheme.id);
-    setError(null);
-    try {
-      const res = await verifyLiveLink({
-        serviceName: scheme.name,
-        category: `${scheme.scope} Welfare Scheme`,
-        currentUrl: scheme.officialApplyUrl,
-        queryHint: `${scheme.name} ${scheme.department} official portal apply`,
-        allowInstitutional: false,
-        forceRefresh: true,
-      });
-      if (isSafeHttpUrl(res.verifiedUrl)) {
-        setSchemes((prev) =>
-          prev.map((s) =>
-            s.id === scheme.id
-              ? {
-                  ...s,
-                  officialApplyUrl: res.verifiedUrl,
-                  officialDomain: res.domain || s.officialDomain,
-                }
-              : s
-          )
+    const res = await verifyLiveLink({
+      serviceName: scheme.name,
+      category: `${scheme.scope} Welfare Scheme`,
+      currentUrl: scheme.officialApplyUrl,
+      queryHint: `${scheme.name} ${scheme.department} official portal apply`,
+      allowInstitutional: false,
+      forceRefresh: true,
+    });
+    if (isSafeHttpUrl(res.verifiedUrl)) {
+      setLiveSchemes((prev) => {
+        const base = prev ?? INITIAL_SCHEMES;
+        return base.map((s) =>
+          s.id === scheme.id
+            ? {
+                ...s,
+                officialApplyUrl: res.verifiedUrl,
+                officialDomain: res.domain || s.officialDomain,
+              }
+            : s
         );
-      }
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Unable to verify scheme URL.');
-    } finally {
-      setVerifyingId(null);
+      });
+    } else if (res.fallbackSearchUrl) {
+      setFallbackSearchUrl(res.fallbackSearchUrl);
     }
+    setVerifyingId(null);
   };
 
   return (
@@ -133,9 +151,20 @@ export const SchemesFinder: React.FC = () => {
           ))}
         </div>
 
-        {error && (
-          <div className="rounded-xl border border-rose-500/40 bg-rose-950/30 px-4 py-3 text-sm text-rose-200">
-            {error}
+        {fallbackSearchUrl && (
+          <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-slate-700 bg-slate-900/75 px-4 py-3 text-sm">
+            <span className="text-slate-300">
+              Looking for a newly announced scheme portal?
+            </span>
+            <a
+              href={fallbackSearchUrl}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-500 px-3.5 py-2 text-xs font-semibold text-slate-950 hover:bg-emerald-400 transition-colors whitespace-nowrap shrink-0"
+            >
+              Open Direct Google Search for this Portal
+              <ExternalLink className="h-3.5 w-3.5" aria-hidden="true" />
+            </a>
           </div>
         )}
 
@@ -147,7 +176,24 @@ export const SchemesFinder: React.FC = () => {
                   className="glass-surface h-52 rounded-2xl p-5 animate-pulse border border-slate-800"
                 />
               ))
-            : schemes.map((scheme) => (
+            : displayedSchemes.length === 0
+            ? (
+                <div className="md:col-span-2 glass-surface rounded-2xl p-6 text-center space-y-3">
+                  <p className="text-sm text-slate-300">
+                    No matching scheme in the quick directory. Open a live Google Search for &ldquo;{query || scope}&rdquo;.
+                  </p>
+                  <a
+                    href={buildGoogleSearchUrl(`${scope} ${query} West Bengal government scheme gov.in`)}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="inline-flex items-center gap-2 rounded-xl bg-emerald-500 px-4 py-2.5 text-sm font-semibold text-slate-950 hover:bg-emerald-400"
+                  >
+                    Open Direct Google Search for this Portal
+                    <ExternalLink className="h-4 w-4" aria-hidden="true" />
+                  </a>
+                </div>
+              )
+            : displayedSchemes.map((scheme) => (
                 <article
                   key={scheme.id}
                   className="glass-surface flex flex-col justify-between rounded-2xl p-5 space-y-4"
