@@ -1,5 +1,5 @@
 import React from 'react';
-import { CvData, calculateExactAge } from './cvTypes';
+import { CvData, calculateExactAge, getAccentTheme } from './cvTypes';
 
 interface CvA4PreviewProps {
   data: CvData;
@@ -7,6 +7,7 @@ interface CvA4PreviewProps {
 }
 
 export const CvA4Preview: React.FC<CvA4PreviewProps> = ({ data, cutoffDate }) => {
+  const theme = getAccentTheme(data.accentTheme);
   const ageObj =
     data.autoIncludeAge && data.dob ? calculateExactAge(data.dob, cutoffDate) : null;
 
@@ -86,7 +87,10 @@ export const CvA4Preview: React.FC<CvA4PreviewProps> = ({ data, cutoffDate }) =>
     : [];
 
   const objectiveEntry = additionalFields.find((f) => f.label === 'Career Objective');
-  const otherAdditional = additionalFields.filter((f) => f.label !== 'Career Objective');
+  const trainingEntry = additionalFields.find((f) => f.label === 'Training / Certificates');
+  const otherAdditional = additionalFields.filter(
+    (f) => f.label !== 'Career Objective' && f.label !== 'Training / Certificates'
+  );
 
   const showDeclaration =
     data.sections.declaration &&
@@ -113,7 +117,7 @@ export const CvA4Preview: React.FC<CvA4PreviewProps> = ({ data, cutoffDate }) =>
           height: data.photoShape === 'circle' ? '96px' : '116px',
           objectFit: 'cover',
           borderRadius: data.photoShape === 'circle' ? '9999px' : '4px',
-          border: '1.5px solid #cbd5e1',
+          border: `2px solid ${theme.softBorder}`,
           backgroundColor: '#ffffff',
           flexShrink: 0,
         }}
@@ -139,10 +143,10 @@ export const CvA4Preview: React.FC<CvA4PreviewProps> = ({ data, cutoffDate }) =>
             <th style={{ border: `1px solid ${borderColor}`, padding: '6px 8px', textAlign: 'left' }}>
               Board / University
             </th>
-            <th style={{ border: `1px solid ${borderColor}`, padding: '6px 8px', textAlign: 'center', width: '70px' }}>
+            <th style={{ border: `1px solid ${borderColor}`, padding: '6px 8px', textAlign: 'center', width: '68px' }}>
               Year
             </th>
-            <th style={{ border: `1px solid ${borderColor}`, padding: '6px 8px', textAlign: 'center', width: '85px' }}>
+            <th style={{ border: `1px solid ${borderColor}`, padding: '6px 8px', textAlign: 'center', width: '82px' }}>
               % / CGPA
             </th>
           </tr>
@@ -159,7 +163,7 @@ export const CvA4Preview: React.FC<CvA4PreviewProps> = ({ data, cutoffDate }) =>
               <td style={{ border: `1px solid ${borderColor}`, padding: '6px 8px', textAlign: 'center' }}>
                 {row.year || '-'}
               </td>
-              <td style={{ border: `1px solid ${borderColor}`, padding: '6px 8px', textAlign: 'center' }}>
+              <td style={{ border: `1px solid ${borderColor}`, padding: '6px 8px', textAlign: 'center', fontWeight: 600 }}>
                 {row.percentage || '-'}
               </td>
             </tr>
@@ -203,20 +207,30 @@ export const CvA4Preview: React.FC<CvA4PreviewProps> = ({ data, cutoffDate }) =>
     );
   };
 
-  const renderDeclarationBlock = (borderColor = '#cbd5e1') => {
+  const renderDeclarationBlock = (borderColor = '#cbd5e1', boxed = false) => {
     if (!showDeclaration) return null;
     const sigText = data.typedSignature.trim() || data.fullName.trim();
     return (
       <div
         style={{
-          marginTop: '18px',
-          paddingTop: '12px',
-          borderTop: `1px solid ${borderColor}`,
+          marginTop: '16px',
+          padding: boxed ? '12px 14px' : '12px 0 0',
+          borderTop: boxed ? `1px solid ${borderColor}` : `1px solid ${borderColor}`,
+          border: boxed ? `1px solid ${borderColor}` : undefined,
+          backgroundColor: boxed ? '#faf8f5' : undefined,
           fontSize: '11.5px',
           color: '#334155',
         }}
       >
-        <div style={{ fontWeight: 700, color: '#0f172a', marginBottom: '4px', textTransform: 'uppercase', letterSpacing: '0.04em' }}>
+        <div
+          style={{
+            fontWeight: 700,
+            color: '#0f172a',
+            marginBottom: '4px',
+            textTransform: 'uppercase',
+            letterSpacing: '0.05em',
+          }}
+        >
           Declaration
         </div>
         {data.declarationText.trim() && (
@@ -257,7 +271,15 @@ export const CvA4Preview: React.FC<CvA4PreviewProps> = ({ data, cutoffDate }) =>
                 }}
               />
             )}
-            <div style={{ borderTop: '1px solid #64748b', paddingTop: '3px', minWidth: '140px', fontWeight: 600, color: '#0f172a' }}>
+            <div
+              style={{
+                borderTop: '1px solid #64748b',
+                paddingTop: '3px',
+                minWidth: '140px',
+                fontWeight: 600,
+                color: '#0f172a',
+              }}
+            >
               {sigText ? `(${sigText})` : 'Signature'}
             </div>
           </div>
@@ -266,11 +288,176 @@ export const CvA4Preview: React.FC<CvA4PreviewProps> = ({ data, cutoffDate }) =>
     );
   };
 
-  // TEMPLATE 2: MODERN CORPORATE EXECUTIVE (2-Column Sidebar)
+  // 1) CLASSIC INDIAN JOB BIO-DATA (Double-bordered frame, bold BIO-DATA banner, top-right photo table)
+  if (data.templateId === 'classic-indian') {
+    return (
+      <div
+        id="cv-a4-sheet"
+        style={{
+          width: '794px',
+          minHeight: '1123px',
+          backgroundColor: '#ffffff',
+          color: '#0f172a',
+          padding: '22px',
+          fontFamily: '"DM Sans", Arial, sans-serif',
+          boxSizing: 'border-box',
+        }}
+      >
+        <div
+          style={{
+            minHeight: '1079px',
+            border: `4px double ${theme.primaryHex}`,
+            padding: '22px 26px',
+            display: 'flex',
+            flexDirection: 'column',
+            justifyContent: 'space-between',
+            boxSizing: 'border-box',
+          }}
+        >
+          <div style={{ display: 'flex', flexDirection: 'column', gap: '14px' }}>
+            {/* Bold BIO-DATA Header Banner */}
+            <div
+              style={{
+                backgroundColor: theme.primaryHex,
+                color: '#ffffff',
+                textAlign: 'center',
+                padding: '9px 14px',
+                fontFamily: '"Plus Jakarta Sans", Arial, sans-serif',
+                fontSize: '19px',
+                fontWeight: 800,
+                letterSpacing: '0.18em',
+                textTransform: 'uppercase',
+              }}
+            >
+              BIO-DATA
+            </div>
+
+            {/* Personal Details Key-Value Table + Top-Right Passport Photo Box */}
+            {data.sections.personal && (personalRows.length > 0 || photoNode) && (
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: '18px' }}>
+                <div style={{ flex: 1 }}>
+                  {data.fullName.trim() && (
+                    <h1 style={{ margin: '0 0 8px', fontSize: '21px', fontWeight: 800, color: theme.primaryHex }}>
+                      {data.fullName.trim()}
+                    </h1>
+                  )}
+                  <div
+                    style={{
+                      fontSize: '11.5px',
+                      fontWeight: 700,
+                      color: theme.accentHex,
+                      textTransform: 'uppercase',
+                      letterSpacing: '0.06em',
+                      borderBottom: `1.5px solid ${theme.accentHex}`,
+                      paddingBottom: '3px',
+                      marginBottom: '6px',
+                    }}
+                  >
+                    Personal Details
+                  </div>
+                  {personalRows.length > 0 && (
+                    <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: '11.5px' }}>
+                      <tbody>
+                        {personalRows
+                          .filter((r) => r.label !== 'Full Name')
+                          .map((row) => (
+                            <tr key={row.label}>
+                              <td style={{ padding: '3px 8px 3px 0', fontWeight: 700, color: '#1e293b', width: '132px', verticalAlign: 'top' }}>
+                                {row.label}
+                              </td>
+                              <td style={{ padding: '3px 6px', width: '10px', verticalAlign: 'top' }}>:</td>
+                              <td style={{ padding: '3px 0', color: '#334155', lineHeight: 1.4 }}>{row.value}</td>
+                            </tr>
+                          ))}
+                      </tbody>
+                    </table>
+                  )}
+                </div>
+
+                {data.photoDataUrl && (
+                  <div style={{ border: `1.5px solid ${theme.primaryHex}`, padding: '3px', backgroundColor: '#ffffff', flexShrink: 0 }}>
+                    <img
+                      src={data.photoDataUrl}
+                      alt="Passport"
+                      style={{
+                        width: '102px',
+                        height: '124px',
+                        objectFit: 'cover',
+                        borderRadius: data.photoShape === 'circle' ? '9999px' : '2px',
+                        display: 'block',
+                      }}
+                    />
+                  </div>
+                )}
+              </div>
+            )}
+
+            {objectiveEntry && (
+              <div>
+                <h2 style={{ margin: '0 0 4px', fontSize: '12px', fontWeight: 700, color: theme.accentHex, textTransform: 'uppercase', letterSpacing: '0.06em', borderBottom: `1.5px solid ${theme.softBorder}`, paddingBottom: '3px' }}>
+                  Career Objective
+                </h2>
+                <p style={{ margin: 0, fontSize: '11.5px', color: '#334155', lineHeight: 1.5 }}>{objectiveEntry.value}</p>
+              </div>
+            )}
+
+            {validEdu.length > 0 && (
+              <div>
+                <h2 style={{ margin: '0 0 4px', fontSize: '12px', fontWeight: 700, color: theme.accentHex, textTransform: 'uppercase', letterSpacing: '0.06em', borderBottom: `1.5px solid ${theme.softBorder}`, paddingBottom: '3px' }}>
+                  Education Qualification
+                </h2>
+                {renderEducationTable(theme.softBg, theme.primaryHex, '#94a3b8')}
+              </div>
+            )}
+
+            {(validExp.length > 0 || showFresherLine) && (
+              <div>
+                <h2 style={{ margin: '0 0 4px', fontSize: '12px', fontWeight: 700, color: theme.accentHex, textTransform: 'uppercase', letterSpacing: '0.06em', borderBottom: `1.5px solid ${theme.softBorder}`, paddingBottom: '3px' }}>
+                  Work Experience
+                </h2>
+                {renderExperienceList(theme.accentHex)}
+              </div>
+            )}
+
+            {validSkills.length > 0 && (
+              <div>
+                <h2 style={{ margin: '0 0 5px', fontSize: '12px', fontWeight: 700, color: theme.accentHex, textTransform: 'uppercase', letterSpacing: '0.06em', borderBottom: `1.5px solid ${theme.softBorder}`, paddingBottom: '3px' }}>
+                  Skills &amp; Computer Knowledge
+                </h2>
+                <p style={{ margin: 0, fontSize: '11.5px', color: '#1e293b', lineHeight: 1.5 }}>{validSkills.join('  ·  ')}</p>
+              </div>
+            )}
+
+            {selectedLanguages.length > 0 && (
+              <div style={{ fontSize: '11.5px' }}>
+                <strong style={{ color: theme.primaryHex }}>Languages Known: </strong>
+                <span style={{ color: '#334155' }}>{selectedLanguages.join('  ·  ')}</span>
+              </div>
+            )}
+
+            {[trainingEntry, ...otherAdditional]
+              .filter((x): x is NonNullable<typeof x> => Boolean(x))
+              .map((item) => (
+                <div key={item.label} style={{ fontSize: '11.5px', color: '#334155', lineHeight: 1.45 }}>
+                  <strong style={{ color: theme.primaryHex }}>{item.label}: </strong>
+                  {item.value}
+                </div>
+              ))}
+          </div>
+
+          {renderDeclarationBlock(theme.primaryHex)}
+        </div>
+      </div>
+    );
+  }
+
+  // 2) MODERN CORPORATE EXECUTIVE (35% Left Sidebar, Contact Icons, Skill Progress Bars)
   if (data.templateId === 'modern-executive') {
     const sidebarPersonal = personalRows.filter(
-      (r) => !['Full Name', 'Address'].includes(r.label)
+      (r) => !['Full Name', 'Mobile No.', 'Email ID', 'Address'].includes(r.label)
     );
+    const barWidths = ['95%', '90%', '88%', '85%', '82%', '80%'];
+
     return (
       <div
         id="cv-a4-sheet"
@@ -284,74 +471,103 @@ export const CvA4Preview: React.FC<CvA4PreviewProps> = ({ data, cutoffDate }) =>
           boxSizing: 'border-box',
         }}
       >
-        {/* Left Navy Sidebar */}
+        {/* Left Sidebar (35% width = 278px) */}
         <div
           style={{
-            width: '258px',
-            backgroundColor: '#0f172a',
+            width: '278px',
+            backgroundColor: theme.primaryHex,
             color: '#f1f5f9',
-            padding: '28px 20px',
+            padding: '28px 22px',
             display: 'flex',
             flexDirection: 'column',
             gap: '18px',
             flexShrink: 0,
+            boxSizing: 'border-box',
           }}
         >
-          {photoNode && (
-            <div style={{ display: 'flex', justifyContent: 'center' }}>{photoNode}</div>
+          {data.sections.personal && data.photoDataUrl && (
+            <div style={{ display: 'flex', justifyContent: 'center' }}>
+              <img
+                src={data.photoDataUrl}
+                alt="Profile"
+                style={{
+                  width: '108px',
+                  height: '108px',
+                  borderRadius: '9999px',
+                  objectFit: 'cover',
+                  border: '3px solid rgba(255,255,255,0.85)',
+                  backgroundColor: '#ffffff',
+                }}
+              />
+            </div>
           )}
 
           {data.sections.personal && (data.mobile || data.email || data.address) && (
             <div>
-              <div style={{ fontSize: '11px', fontWeight: 700, letterSpacing: '0.08em', color: '#38bdf8', textTransform: 'uppercase', borderBottom: '1px solid #334155', paddingBottom: '4px', marginBottom: '8px' }}>
+              <div style={{ fontSize: '11px', fontWeight: 700, letterSpacing: '0.09em', color: '#93c5fd', textTransform: 'uppercase', borderBottom: '1px solid rgba(255,255,255,0.2)', paddingBottom: '4px', marginBottom: '8px' }}>
                 Contact
               </div>
-              <div style={{ fontSize: '11.5px', display: 'flex', flexDirection: 'column', gap: '6px', color: '#e2e8f0', wordBreak: 'break-word' }}>
-                {data.mobile.trim() && <div>{data.mobile.trim()}</div>}
-                {data.email.trim() && <div>{data.email.trim()}</div>}
-                {data.address.trim() && <div style={{ lineHeight: 1.45 }}>{data.address.trim()}</div>}
+              <div style={{ fontSize: '11px', display: 'flex', flexDirection: 'column', gap: '7px', color: '#e2e8f0', wordBreak: 'break-word' }}>
+                {data.mobile.trim() && (
+                  <div style={{ display: 'flex', alignItems: 'center', gap: '7px' }}>
+                    <span style={{ color: '#93c5fd', fontWeight: 700 }}>Tel:</span>
+                    <span>{data.mobile.trim()}</span>
+                  </div>
+                )}
+                {data.email.trim() && (
+                  <div style={{ display: 'flex', alignItems: 'center', gap: '7px' }}>
+                    <span style={{ color: '#93c5fd', fontWeight: 700 }}>Mail:</span>
+                    <span>{data.email.trim()}</span>
+                  </div>
+                )}
+                {data.address.trim() && (
+                  <div style={{ display: 'flex', alignItems: 'flex-start', gap: '7px', lineHeight: 1.4 }}>
+                    <span style={{ color: '#93c5fd', fontWeight: 700 }}>Loc:</span>
+                    <span>{data.address.trim()}</span>
+                  </div>
+                )}
               </div>
             </div>
           )}
 
           {sidebarPersonal.length > 0 && (
             <div>
-              <div style={{ fontSize: '11px', fontWeight: 700, letterSpacing: '0.08em', color: '#38bdf8', textTransform: 'uppercase', borderBottom: '1px solid #334155', paddingBottom: '4px', marginBottom: '8px' }}>
-                Personal Info
+              <div style={{ fontSize: '11px', fontWeight: 700, letterSpacing: '0.09em', color: '#93c5fd', textTransform: 'uppercase', borderBottom: '1px solid rgba(255,255,255,0.2)', paddingBottom: '4px', marginBottom: '8px' }}>
+                Personal Details
               </div>
               <div style={{ fontSize: '11px', display: 'flex', flexDirection: 'column', gap: '5px', color: '#cbd5e1' }}>
-                {sidebarPersonal
-                  .filter((r) => r.label !== 'Mobile No.' && r.label !== 'Email ID')
-                  .map((r) => (
-                    <div key={r.label}>
-                      <span style={{ color: '#94a3b8' }}>{r.label}: </span>
-                      <span style={{ color: '#f8fafc' }}>{r.value}</span>
-                    </div>
-                  ))}
+                {sidebarPersonal.map((r) => (
+                  <div key={r.label}>
+                    <span style={{ color: '#94a3b8' }}>{r.label}: </span>
+                    <span style={{ color: '#ffffff' }}>{r.value}</span>
+                  </div>
+                ))}
               </div>
             </div>
           )}
 
           {validSkills.length > 0 && (
             <div>
-              <div style={{ fontSize: '11px', fontWeight: 700, letterSpacing: '0.08em', color: '#38bdf8', textTransform: 'uppercase', borderBottom: '1px solid #334155', paddingBottom: '4px', marginBottom: '8px' }}>
+              <div style={{ fontSize: '11px', fontWeight: 700, letterSpacing: '0.09em', color: '#93c5fd', textTransform: 'uppercase', borderBottom: '1px solid rgba(255,255,255,0.2)', paddingBottom: '4px', marginBottom: '8px' }}>
                 Skills
               </div>
-              <div style={{ display: 'flex', flexWrap: 'wrap', gap: '5px' }}>
+              <div style={{ display: 'flex', flexDirection: 'column', gap: '7px' }}>
                 {validSkills.map((sk, idx) => (
-                  <span
-                    key={idx}
-                    style={{
-                      backgroundColor: '#1e293b',
-                      border: '1px solid #334155',
-                      color: '#e2e8f0',
-                      fontSize: '10.5px',
-                      padding: '3px 7px',
-                      borderRadius: '4px',
-                    }}
-                  >
-                    {sk}
-                  </span>
+                  <div key={idx}>
+                    <div style={{ fontSize: '11px', color: '#f8fafc', marginBottom: '3px', fontWeight: 500 }}>
+                      {sk}
+                    </div>
+                    <div style={{ width: '100%', height: '5px', backgroundColor: 'rgba(255,255,255,0.16)', borderRadius: '9999px', overflow: 'hidden' }}>
+                      <div
+                        style={{
+                          width: barWidths[idx % barWidths.length],
+                          height: '100%',
+                          backgroundColor: '#38bdf8',
+                          borderRadius: '9999px',
+                        }}
+                      />
+                    </div>
+                  </div>
                 ))}
               </div>
             </div>
@@ -359,10 +575,10 @@ export const CvA4Preview: React.FC<CvA4PreviewProps> = ({ data, cutoffDate }) =>
 
           {selectedLanguages.length > 0 && (
             <div>
-              <div style={{ fontSize: '11px', fontWeight: 700, letterSpacing: '0.08em', color: '#38bdf8', textTransform: 'uppercase', borderBottom: '1px solid #334155', paddingBottom: '4px', marginBottom: '8px' }}>
+              <div style={{ fontSize: '11px', fontWeight: 700, letterSpacing: '0.09em', color: '#93c5fd', textTransform: 'uppercase', borderBottom: '1px solid rgba(255,255,255,0.2)', paddingBottom: '4px', marginBottom: '8px' }}>
                 Languages
               </div>
-              <ul style={{ margin: 0, paddingLeft: '14px', fontSize: '11px', color: '#cbd5e1', lineHeight: 1.6 }}>
+              <ul style={{ margin: 0, paddingLeft: '14px', fontSize: '11px', color: '#e2e8f0', lineHeight: 1.65 }}>
                 {selectedLanguages.map((lang, i) => (
                   <li key={i}>{lang}</li>
                 ))}
@@ -375,8 +591,8 @@ export const CvA4Preview: React.FC<CvA4PreviewProps> = ({ data, cutoffDate }) =>
         <div style={{ flex: 1, padding: '32px 28px', display: 'flex', flexDirection: 'column', justifyContent: 'space-between' }}>
           <div style={{ display: 'flex', flexDirection: 'column', gap: '16px' }}>
             {data.sections.personal && data.fullName.trim() && (
-              <div style={{ borderBottom: '2px solid #0f172a', paddingBottom: '10px' }}>
-                <h1 style={{ margin: 0, fontSize: '26px', fontWeight: 800, color: '#0f172a', letterSpacing: '-0.02em' }}>
+              <div style={{ borderBottom: `2.5px solid ${theme.accentHex}`, paddingBottom: '10px' }}>
+                <h1 style={{ margin: 0, fontFamily: '"Plus Jakarta Sans", Arial, sans-serif', fontSize: '26px', fontWeight: 800, color: theme.primaryHex, letterSpacing: '-0.02em' }}>
                   {data.fullName.trim()}
                 </h1>
               </div>
@@ -384,44 +600,44 @@ export const CvA4Preview: React.FC<CvA4PreviewProps> = ({ data, cutoffDate }) =>
 
             {objectiveEntry && (
               <div>
-                <h2 style={{ margin: '0 0 5px', fontSize: '12.5px', fontWeight: 700, color: '#0284c7', textTransform: 'uppercase', letterSpacing: '0.06em' }}>
+                <h2 style={{ margin: '0 0 5px', fontSize: '12px', fontWeight: 800, color: theme.accentHex, textTransform: 'uppercase', letterSpacing: '0.07em' }}>
                   Career Objective
                 </h2>
-                <p style={{ margin: 0, fontSize: '12px', color: '#334155', lineHeight: 1.55 }}>
-                  {objectiveEntry.value}
-                </p>
+                <p style={{ margin: 0, fontSize: '12px', color: '#334155', lineHeight: 1.55 }}>{objectiveEntry.value}</p>
               </div>
             )}
 
             {(validExp.length > 0 || showFresherLine) && (
               <div>
-                <h2 style={{ margin: '0 0 5px', fontSize: '12.5px', fontWeight: 700, color: '#0284c7', textTransform: 'uppercase', letterSpacing: '0.06em' }}>
-                  Work Experience
+                <h2 style={{ margin: '0 0 5px', fontSize: '12px', fontWeight: 800, color: theme.accentHex, textTransform: 'uppercase', letterSpacing: '0.07em' }}>
+                  Experience
                 </h2>
-                {renderExperienceList('#0284c7')}
+                {renderExperienceList(theme.accentHex)}
               </div>
             )}
 
             {validEdu.length > 0 && (
               <div>
-                <h2 style={{ margin: '0 0 5px', fontSize: '12.5px', fontWeight: 700, color: '#0284c7', textTransform: 'uppercase', letterSpacing: '0.06em' }}>
-                  Educational Qualification
+                <h2 style={{ margin: '0 0 5px', fontSize: '12px', fontWeight: 800, color: theme.accentHex, textTransform: 'uppercase', letterSpacing: '0.07em' }}>
+                  Education
                 </h2>
-                {renderEducationTable('#0f172a', '#ffffff', '#cbd5e1')}
+                {renderEducationTable(theme.primaryHex, '#ffffff', '#cbd5e1')}
               </div>
             )}
 
-            {otherAdditional.length > 0 && (
-              <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
-                <h2 style={{ margin: 0, fontSize: '12.5px', fontWeight: 700, color: '#0284c7', textTransform: 'uppercase', letterSpacing: '0.06em' }}>
-                  Additional Highlights
+            {[trainingEntry, ...otherAdditional].filter((x): x is NonNullable<typeof x> => Boolean(x)).length > 0 && (
+              <div style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
+                <h2 style={{ margin: 0, fontSize: '12px', fontWeight: 800, color: theme.accentHex, textTransform: 'uppercase', letterSpacing: '0.07em' }}>
+                  Certificates &amp; Highlights
                 </h2>
-                {otherAdditional.map((item) => (
-                  <div key={item.label} style={{ fontSize: '11.5px', color: '#334155', lineHeight: 1.45 }}>
-                    <strong style={{ color: '#0f172a' }}>{item.label}: </strong>
-                    {item.value}
-                  </div>
-                ))}
+                {[trainingEntry, ...otherAdditional]
+                  .filter((x): x is NonNullable<typeof x> => Boolean(x))
+                  .map((item) => (
+                    <div key={item.label} style={{ fontSize: '11.5px', color: '#334155', lineHeight: 1.45 }}>
+                      <strong style={{ color: '#0f172a' }}>{item.label}: </strong>
+                      {item.value}
+                    </div>
+                  ))}
               </div>
             )}
           </div>
@@ -432,7 +648,7 @@ export const CvA4Preview: React.FC<CvA4PreviewProps> = ({ data, cutoffDate }) =>
     );
   }
 
-  // TEMPLATE 4: CREATIVE ACCENT PRO
+  // 4) CREATIVE ACCENT PRO (Gradient Header Banner, Overlapping Circular Photo, Pill Skill Badges)
   if (data.templateId === 'creative-accent') {
     return (
       <div
@@ -453,139 +669,149 @@ export const CvA4Preview: React.FC<CvA4PreviewProps> = ({ data, cutoffDate }) =>
           {/* Gradient Header Banner */}
           <div
             style={{
-              background: 'linear-gradient(135deg, #065f46 0%, #0e7490 100%)',
+              background: theme.gradientCss,
               color: '#ffffff',
-              padding: '26px 32px',
+              padding: '28px 34px 36px',
               display: 'flex',
               alignItems: 'center',
-              gap: '22px',
+              justifyContent: 'space-between',
+              gap: '20px',
             }}
           >
-            {data.sections.personal && data.photoDataUrl && (
-              <img
-                src={data.photoDataUrl}
-                alt="Candidate"
-                style={{
-                  width: '92px',
-                  height: '92px',
-                  borderRadius: '9999px',
-                  objectFit: 'cover',
-                  border: '3px solid #ffffff',
-                  flexShrink: 0,
-                }}
-              />
-            )}
             <div style={{ flex: 1 }}>
               {data.sections.personal && data.fullName.trim() && (
-                <h1 style={{ margin: 0, fontSize: '26px', fontWeight: 800 }}>
+                <h1 style={{ margin: 0, fontFamily: '"Plus Jakarta Sans", Arial, sans-serif', fontSize: '27px', fontWeight: 800, letterSpacing: '-0.01em' }}>
                   {data.fullName.trim()}
                 </h1>
               )}
               {contactLine && (
-                <p style={{ margin: '6px 0 0', fontSize: '12px', color: '#d1fae5', lineHeight: 1.5 }}>
+                <p style={{ margin: '7px 0 0', fontSize: '11.5px', color: 'rgba(255,255,255,0.88)', lineHeight: 1.5 }}>
                   {contactLine}
                 </p>
               )}
             </div>
           </div>
 
-          <div style={{ padding: '24px 32px', display: 'flex', flexDirection: 'column', gap: '16px' }}>
-            {objectiveEntry && (
-              <div>
-                <h2 style={{ margin: '0 0 4px', fontSize: '13px', fontWeight: 700, color: '#0e7490', textTransform: 'uppercase' }}>
-                  Career Objective
-                </h2>
-                <p style={{ margin: 0, fontSize: '12px', color: '#334155', lineHeight: 1.55 }}>
-                  {objectiveEntry.value}
-                </p>
+          {/* Overlapping Circular Photo + Quick Top Grid */}
+          <div style={{ padding: '0 34px' }}>
+            {data.sections.personal && data.photoDataUrl && (
+              <div style={{ marginTop: '-46px', marginBottom: '12px', display: 'flex', alignItems: 'flex-end', gap: '16px' }}>
+                <img
+                  src={data.photoDataUrl}
+                  alt="Candidate"
+                  style={{
+                    width: '96px',
+                    height: '96px',
+                    borderRadius: '9999px',
+                    objectFit: 'cover',
+                    border: '4px solid #ffffff',
+                    boxShadow: '0 4px 12px rgba(0,0,0,0.12)',
+                    backgroundColor: '#ffffff',
+                    flexShrink: 0,
+                  }}
+                />
               </div>
             )}
 
-            {validSkills.length > 0 && (
-              <div>
-                <h2 style={{ margin: '0 0 6px', fontSize: '13px', fontWeight: 700, color: '#0e7490', textTransform: 'uppercase' }}>
-                  Key Skills
-                </h2>
-                <div style={{ display: 'flex', flexWrap: 'wrap', gap: '6px' }}>
-                  {validSkills.map((s, i) => (
-                    <span
-                      key={i}
-                      style={{
-                        backgroundColor: '#ecfdf5',
-                        border: '1px solid #6ee7b7',
-                        color: '#065f46',
-                        fontSize: '11px',
-                        fontWeight: 600,
-                        padding: '3px 10px',
-                        borderRadius: '9999px',
-                      }}
-                    >
-                      {s}
-                    </span>
-                  ))}
+            <div style={{ paddingTop: data.photoDataUrl ? '4px' : '22px', display: 'flex', flexDirection: 'column', gap: '14px' }}>
+              {objectiveEntry && (
+                <div style={{ backgroundColor: theme.softBg, border: `1px solid ${theme.softBorder}`, borderRadius: '8px', padding: '10px 14px' }}>
+                  <h2 style={{ margin: '0 0 4px', fontSize: '12px', fontWeight: 800, color: theme.pillText, textTransform: 'uppercase', letterSpacing: '0.06em' }}>
+                    Career Objective
+                  </h2>
+                  <p style={{ margin: 0, fontSize: '11.5px', color: '#334155', lineHeight: 1.5 }}>
+                    {objectiveEntry.value}
+                  </p>
                 </div>
-              </div>
-            )}
+              )}
 
-            {validEdu.length > 0 && (
-              <div>
-                <h2 style={{ margin: '0 0 4px', fontSize: '13px', fontWeight: 700, color: '#0e7490', textTransform: 'uppercase' }}>
-                  Educational Qualification
-                </h2>
-                {renderEducationTable('#0e7490', '#ffffff', '#cbd5e1')}
-              </div>
-            )}
-
-            {(validExp.length > 0 || showFresherLine) && (
-              <div>
-                <h2 style={{ margin: '0 0 4px', fontSize: '13px', fontWeight: 700, color: '#0e7490', textTransform: 'uppercase' }}>
-                  Work Experience
-                </h2>
-                {renderExperienceList('#059669')}
-              </div>
-            )}
-
-            {personalRows.filter((r) => !['Full Name', 'Mobile No.', 'Email ID', 'Address'].includes(r.label)).length > 0 && (
-              <div>
-                <h2 style={{ margin: '0 0 6px', fontSize: '13px', fontWeight: 700, color: '#0e7490', textTransform: 'uppercase' }}>
-                  Personal Profile
-                </h2>
-                <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '5px 16px', fontSize: '11.5px' }}>
-                  {personalRows
-                    .filter((r) => !['Full Name', 'Mobile No.', 'Email ID', 'Address'].includes(r.label))
-                    .map((r) => (
-                      <div key={r.label}>
-                        <strong style={{ color: '#0f172a' }}>{r.label}: </strong>
-                        <span style={{ color: '#334155' }}>{r.value}</span>
-                      </div>
+              {validSkills.length > 0 && (
+                <div>
+                  <h2 style={{ margin: '0 0 6px', fontSize: '12px', fontWeight: 800, color: theme.accentHex, textTransform: 'uppercase', letterSpacing: '0.06em' }}>
+                    Skills
+                  </h2>
+                  <div style={{ display: 'flex', flexWrap: 'wrap', gap: '6px' }}>
+                    {validSkills.map((s, i) => (
+                      <span
+                        key={i}
+                        style={{
+                          backgroundColor: theme.softBg,
+                          border: `1px solid ${theme.softBorder}`,
+                          color: theme.pillText,
+                          fontSize: '11px',
+                          fontWeight: 600,
+                          padding: '3px 10px',
+                          borderRadius: '9999px',
+                        }}
+                      >
+                        {s}
+                      </span>
                     ))}
+                  </div>
                 </div>
-              </div>
-            )}
+              )}
 
-            {selectedLanguages.length > 0 && (
-              <div style={{ fontSize: '12px' }}>
-                <strong style={{ color: '#0e7490' }}>Languages Known: </strong>
-                <span style={{ color: '#334155' }}>{selectedLanguages.join(' · ')}</span>
-              </div>
-            )}
+              {(validExp.length > 0 || showFresherLine) && (
+                <div>
+                  <h2 style={{ margin: '0 0 4px', fontSize: '12px', fontWeight: 800, color: theme.accentHex, textTransform: 'uppercase', letterSpacing: '0.06em', borderBottom: `1px solid ${theme.softBorder}`, paddingBottom: '3px' }}>
+                    Experience
+                  </h2>
+                  {renderExperienceList(theme.accentHex)}
+                </div>
+              )}
 
-            {otherAdditional.map((item) => (
-              <div key={item.label} style={{ fontSize: '12px' }}>
-                <strong style={{ color: '#0e7490' }}>{item.label}: </strong>
-                <span style={{ color: '#334155' }}>{item.value}</span>
-              </div>
-            ))}
+              {validEdu.length > 0 && (
+                <div>
+                  <h2 style={{ margin: '0 0 4px', fontSize: '12px', fontWeight: 800, color: theme.accentHex, textTransform: 'uppercase', letterSpacing: '0.06em' }}>
+                    Education
+                  </h2>
+                  {renderEducationTable(theme.accentHex, '#ffffff', '#cbd5e1')}
+                </div>
+              )}
+
+              {personalRows.filter((r) => !['Full Name', 'Mobile No.', 'Email ID', 'Address'].includes(r.label)).length > 0 && (
+                <div>
+                  <h2 style={{ margin: '0 0 6px', fontSize: '12px', fontWeight: 800, color: theme.accentHex, textTransform: 'uppercase', letterSpacing: '0.06em', borderBottom: `1px solid ${theme.softBorder}`, paddingBottom: '3px' }}>
+                    Personal Details
+                  </h2>
+                  <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '5px 16px', fontSize: '11.5px' }}>
+                    {personalRows
+                      .filter((r) => !['Full Name', 'Mobile No.', 'Email ID', 'Address'].includes(r.label))
+                      .map((r) => (
+                        <div key={r.label}>
+                          <strong style={{ color: '#0f172a' }}>{r.label}: </strong>
+                          <span style={{ color: '#334155' }}>{r.value}</span>
+                        </div>
+                      ))}
+                  </div>
+                </div>
+              )}
+
+              {selectedLanguages.length > 0 && (
+                <div style={{ fontSize: '11.5px' }}>
+                  <strong style={{ color: theme.accentHex }}>Languages Known: </strong>
+                  <span style={{ color: '#334155' }}>{selectedLanguages.join('  ·  ')}</span>
+                </div>
+              )}
+
+              {[trainingEntry, ...otherAdditional]
+                .filter((x): x is NonNullable<typeof x> => Boolean(x))
+                .map((item) => (
+                  <div key={item.label} style={{ fontSize: '11.5px' }}>
+                    <strong style={{ color: theme.accentHex }}>{item.label}: </strong>
+                    <span style={{ color: '#334155' }}>{item.value}</span>
+                  </div>
+                ))}
+            </div>
           </div>
         </div>
 
-        <div style={{ padding: '0 32px 26px' }}>{renderDeclarationBlock('#a7f3d0')}</div>
+        <div style={{ padding: '0 34px 26px' }}>{renderDeclarationBlock(theme.softBorder)}</div>
       </div>
     );
   }
 
-  // TEMPLATES 1, 3, 5, 6 (Single-column Structured Layouts with Distinct Visual Hierarchy)
-  const isClassic = data.templateId === 'classic-indian';
+  // 3) MINIMALIST ATS-FRIENDLY, 5) FRESHER SMART CV, 6) ELEGANT MONOCHROME FORMAL
   const isAts = data.templateId === 'minimalist-ats';
   const isFresher = data.templateId === 'fresher-smart';
   const isMonochrome = data.templateId === 'elegant-monochrome';
@@ -593,7 +819,6 @@ export const CvA4Preview: React.FC<CvA4PreviewProps> = ({ data, cutoffDate }) =>
   const headingFont = isMonochrome
     ? 'Georgia, "Times New Roman", serif'
     : '"Plus Jakarta Sans", Arial, sans-serif';
-  const accentHex = isFresher ? '#0284c7' : isClassic ? '#0f172a' : '#1e293b';
 
   return (
     <div
@@ -603,231 +828,273 @@ export const CvA4Preview: React.FC<CvA4PreviewProps> = ({ data, cutoffDate }) =>
         minHeight: '1123px',
         backgroundColor: '#ffffff',
         color: '#0f172a',
-        padding: '32px 36px',
+        padding: isFresher ? '0' : '32px 38px',
         fontFamily: isMonochrome ? 'Georgia, serif' : '"DM Sans", Arial, sans-serif',
         boxSizing: 'border-box',
         display: 'flex',
         flexDirection: 'column',
         justifyContent: 'space-between',
-        border: isClassic ? '1px solid #cbd5e1' : 'none',
       }}
     >
-      <div style={{ display: 'flex', flexDirection: 'column', gap: '15px' }}>
-        {/* Header Area */}
-        {isClassic ? (
-          <div>
-            <div
-              style={{
-                textAlign: 'center',
-                fontFamily: headingFont,
-                fontSize: '20px',
-                fontWeight: 800,
-                letterSpacing: '0.08em',
-                textTransform: 'uppercase',
-                borderBottom: '2px solid #0f172a',
-                paddingBottom: '6px',
-                marginBottom: '14px',
-              }}
-            >
-              BIO-DATA / CURRICULUM VITAE
-            </div>
-
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: '20px' }}>
-              <div style={{ flex: 1 }}>
-                {data.sections.personal && data.fullName.trim() && (
-                  <h1 style={{ margin: '0 0 8px', fontSize: '22px', fontWeight: 800, color: '#0f172a' }}>
-                    {data.fullName.trim()}
-                  </h1>
-                )}
-                {personalRows.length > 0 && (
-                  <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: '11.5px' }}>
-                    <tbody>
-                      {personalRows
-                        .filter((r) => r.label !== 'Full Name')
-                        .map((row) => (
-                          <tr key={row.label}>
-                            <td style={{ padding: '3px 8px 3px 0', fontWeight: 700, color: '#1e293b', width: '135px', verticalAlign: 'top' }}>
-                              {row.label}
-                            </td>
-                            <td style={{ padding: '3px 6px', width: '10px', verticalAlign: 'top' }}>:</td>
-                            <td style={{ padding: '3px 0', color: '#334155', lineHeight: 1.4 }}>{row.value}</td>
-                          </tr>
-                        ))}
-                    </tbody>
-                  </table>
-                )}
-              </div>
-              {photoNode}
-            </div>
-          </div>
-        ) : (
+      <div>
+        {/* Template 5: Royal Accent Header Strip */}
+        {isFresher && (
           <div
             style={{
+              backgroundColor: theme.accentHex,
+              color: '#ffffff',
+              padding: '22px 34px',
               display: 'flex',
-              justifyContent: isMonochrome ? 'center' : 'space-between',
+              justifyContent: 'space-between',
               alignItems: 'center',
-              gap: '20px',
-              borderBottom: isMonochrome
-                ? '3px double #0f172a'
-                : isFresher
-                ? '2.5px solid #0284c7'
-                : '2px solid #0f172a',
-              paddingBottom: '12px',
-              textAlign: isMonochrome ? 'center' : 'left',
+              gap: '18px',
             }}
           >
             <div style={{ flex: 1 }}>
               {data.sections.personal && data.fullName.trim() && (
-                <h1 style={{ margin: 0, fontFamily: headingFont, fontSize: '26px', fontWeight: 800, color: '#0f172a' }}>
+                <h1 style={{ margin: 0, fontFamily: headingFont, fontSize: '26px', fontWeight: 800 }}>
                   {data.fullName.trim()}
                 </h1>
               )}
               {contactLine && (
-                <p style={{ margin: '6px 0 0', fontSize: '11.5px', color: '#475569', lineHeight: 1.45 }}>
+                <p style={{ margin: '6px 0 0', fontSize: '11.5px', color: 'rgba(255,255,255,0.9)', lineHeight: 1.45 }}>
                   {contactLine}
                 </p>
               )}
             </div>
-            {!isAts && photoNode}
+            {photoNode}
           </div>
         )}
 
-        {/* Career Objective (Fresher/Smart highlights this first) */}
-        {objectiveEntry && (
-          <div
-            style={
-              isFresher
-                ? {
-                    backgroundColor: '#f0f9ff',
-                    border: '1px solid #bae6fd',
-                    padding: '10px 14px',
-                    borderRadius: '6px',
-                  }
-                : undefined
-            }
-          >
-            <h2
+        <div
+          style={{
+            padding: isFresher ? '22px 34px 0' : '0',
+            display: 'flex',
+            flexDirection: 'column',
+            gap: '14px',
+          }}
+        >
+          {/* Header for Template 3 (ATS) & Template 6 (Monochrome) */}
+          {!isFresher && (
+            <div
               style={{
-                margin: '0 0 5px',
-                fontFamily: headingFont,
-                fontSize: '12.5px',
-                fontWeight: 700,
-                color: accentHex,
-                textTransform: 'uppercase',
-                letterSpacing: '0.05em',
-                borderBottom: isFresher ? 'none' : '1px solid #cbd5e1',
-                paddingBottom: isFresher ? 0 : '3px',
+                display: 'flex',
+                justifyContent: isMonochrome ? 'center' : 'space-between',
+                alignItems: 'center',
+                gap: '20px',
+                backgroundColor: isMonochrome ? '#faf8f5' : undefined,
+                padding: isMonochrome ? '16px 20px' : '0 0 12px',
+                borderBottom: isMonochrome
+                  ? `3px double ${theme.primaryHex}`
+                  : `2.5px solid ${theme.accentHex}`,
+                textAlign: isMonochrome ? 'center' : 'left',
               }}
             >
-              Career Objective
-            </h2>
-            <p style={{ margin: 0, fontSize: '12px', color: '#334155', lineHeight: 1.55 }}>
-              {objectiveEntry.value}
-            </p>
-          </div>
-        )}
-
-        {/* Education Section */}
-        {validEdu.length > 0 && (
-          <div>
-            <h2
-              style={{
-                margin: '0 0 4px',
-                fontFamily: headingFont,
-                fontSize: '12.5px',
-                fontWeight: 700,
-                color: accentHex,
-                textTransform: 'uppercase',
-                letterSpacing: '0.05em',
-                borderBottom: '1px solid #cbd5e1',
-                paddingBottom: '3px',
-              }}
-            >
-              Educational Qualification
-            </h2>
-            {renderEducationTable(
-              isFresher ? '#0284c7' : isMonochrome ? '#1e293b' : '#f1f5f9',
-              isFresher || isMonochrome ? '#ffffff' : '#0f172a',
-              '#cbd5e1'
-            )}
-          </div>
-        )}
-
-        {/* Experience Section */}
-        {(validExp.length > 0 || showFresherLine) && (
-          <div>
-            <h2
-              style={{
-                margin: '0 0 4px',
-                fontFamily: headingFont,
-                fontSize: '12.5px',
-                fontWeight: 700,
-                color: accentHex,
-                textTransform: 'uppercase',
-                letterSpacing: '0.05em',
-                borderBottom: '1px solid #cbd5e1',
-                paddingBottom: '3px',
-              }}
-            >
-              Work Experience
-            </h2>
-            {renderExperienceList(accentHex)}
-          </div>
-        )}
-
-        {/* Skills Section */}
-        {validSkills.length > 0 && (
-          <div>
-            <h2
-              style={{
-                margin: '0 0 6px',
-                fontFamily: headingFont,
-                fontSize: '12.5px',
-                fontWeight: 700,
-                color: accentHex,
-                textTransform: 'uppercase',
-                letterSpacing: '0.05em',
-                borderBottom: '1px solid #cbd5e1',
-                paddingBottom: '3px',
-              }}
-            >
-              Computer &amp; Key Skills
-            </h2>
-            <div style={{ display: 'flex', flexWrap: 'wrap', gap: '6px' }}>
-              {validSkills.map((sk, idx) => (
-                <span
-                  key={idx}
-                  style={{
-                    backgroundColor: isFresher ? '#e0f2fe' : '#f1f5f9',
-                    border: `1px solid ${isFresher ? '#7dd3fc' : '#cbd5e1'}`,
-                    color: '#0f172a',
-                    fontSize: '11px',
-                    fontWeight: 600,
-                    padding: '3px 9px',
-                    borderRadius: '4px',
-                  }}
-                >
-                  {sk}
-                </span>
-              ))}
+              <div style={{ flex: 1 }}>
+                {data.sections.personal && data.fullName.trim() && (
+                  <h1
+                    style={{
+                      margin: 0,
+                      fontFamily: headingFont,
+                      fontSize: '26px',
+                      fontWeight: 800,
+                      color: isMonochrome ? theme.primaryHex : '#0f172a',
+                      letterSpacing: isMonochrome ? '0.03em' : '-0.01em',
+                    }}
+                  >
+                    {data.fullName.trim()}
+                  </h1>
+                )}
+                {contactLine && (
+                  <p style={{ margin: '6px 0 0', fontSize: '11.5px', color: '#475569', lineHeight: 1.45 }}>
+                    {contactLine}
+                  </p>
+                )}
+              </div>
+              {!isAts && photoNode}
             </div>
-          </div>
-        )}
+          )}
 
-        {/* Non-Classic Personal Details */}
-        {!isClassic &&
-          personalRows.filter((r) => !['Full Name', 'Mobile No.', 'Email ID', 'Address'].includes(r.label)).length > 0 && (
+          {/* Career Objective */}
+          {objectiveEntry && (
+            <div
+              style={
+                isFresher
+                  ? {
+                      backgroundColor: theme.softBg,
+                      border: `1px solid ${theme.softBorder}`,
+                      padding: '10px 14px',
+                      borderRadius: '6px',
+                    }
+                  : undefined
+              }
+            >
+              <h2
+                style={{
+                  margin: '0 0 5px',
+                  fontFamily: headingFont,
+                  fontSize: '12px',
+                  fontWeight: 800,
+                  color: theme.accentHex,
+                  textTransform: 'uppercase',
+                  letterSpacing: '0.06em',
+                  borderBottom: isFresher
+                    ? 'none'
+                    : isMonochrome
+                    ? `2px double ${theme.softBorder}`
+                    : `2px solid ${theme.accentHex}`,
+                  paddingBottom: isFresher ? 0 : '3px',
+                }}
+              >
+                Career Objective
+              </h2>
+              <p style={{ margin: 0, fontSize: '11.5px', color: '#334155', lineHeight: 1.55 }}>
+                {objectiveEntry.value}
+              </p>
+            </div>
+          )}
+
+          {/* Education */}
+          {validEdu.length > 0 && (
+            <div>
+              <h2
+                style={{
+                  margin: '0 0 4px',
+                  fontFamily: headingFont,
+                  fontSize: '12px',
+                  fontWeight: 800,
+                  color: theme.accentHex,
+                  textTransform: 'uppercase',
+                  letterSpacing: '0.06em',
+                  borderBottom: isMonochrome
+                    ? `2px double ${theme.softBorder}`
+                    : `2px solid ${theme.accentHex}`,
+                  paddingBottom: '3px',
+                }}
+              >
+                Education
+              </h2>
+              {renderEducationTable(
+                isFresher ? theme.accentHex : isMonochrome ? '#f5f5f4' : theme.softBg,
+                isFresher ? '#ffffff' : theme.primaryHex,
+                '#cbd5e1'
+              )}
+            </div>
+          )}
+
+          {/* Experience */}
+          {(validExp.length > 0 || showFresherLine) && (
+            <div>
+              <h2
+                style={{
+                  margin: '0 0 4px',
+                  fontFamily: headingFont,
+                  fontSize: '12px',
+                  fontWeight: 800,
+                  color: theme.accentHex,
+                  textTransform: 'uppercase',
+                  letterSpacing: '0.06em',
+                  borderBottom: isMonochrome
+                    ? `2px double ${theme.softBorder}`
+                    : `2px solid ${theme.accentHex}`,
+                  paddingBottom: '3px',
+                }}
+              >
+                Experience
+              </h2>
+              {renderExperienceList(theme.accentHex)}
+            </div>
+          )}
+
+          {/* Skills & Certificates Grid (Fresher highlights 2-col grid) */}
+          {(validSkills.length > 0 || (isFresher && trainingEntry)) && (
+            <div
+              style={
+                isFresher && trainingEntry
+                  ? { display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '16px' }
+                  : undefined
+              }
+            >
+              {validSkills.length > 0 && (
+                <div>
+                  <h2
+                    style={{
+                      margin: '0 0 6px',
+                      fontFamily: headingFont,
+                      fontSize: '12px',
+                      fontWeight: 800,
+                      color: theme.accentHex,
+                      textTransform: 'uppercase',
+                      letterSpacing: '0.06em',
+                      borderBottom: isMonochrome
+                        ? `2px double ${theme.softBorder}`
+                        : `2px solid ${theme.accentHex}`,
+                      paddingBottom: '3px',
+                    }}
+                  >
+                    Skills
+                  </h2>
+                  <div style={{ display: 'flex', flexWrap: 'wrap', gap: '5px' }}>
+                    {validSkills.map((sk, idx) => (
+                      <span
+                        key={idx}
+                        style={{
+                          backgroundColor: isAts ? '#f8fafc' : theme.softBg,
+                          border: `1px solid ${isAts ? '#cbd5e1' : theme.softBorder}`,
+                          color: theme.pillText,
+                          fontSize: '11px',
+                          fontWeight: 600,
+                          padding: '3px 8px',
+                          borderRadius: '4px',
+                        }}
+                      >
+                        {sk}
+                      </span>
+                    ))}
+                  </div>
+                </div>
+              )}
+
+              {isFresher && trainingEntry && (
+                <div>
+                  <h2
+                    style={{
+                      margin: '0 0 6px',
+                      fontFamily: headingFont,
+                      fontSize: '12px',
+                      fontWeight: 800,
+                      color: theme.accentHex,
+                      textTransform: 'uppercase',
+                      letterSpacing: '0.06em',
+                      borderBottom: `2px solid ${theme.accentHex}`,
+                      paddingBottom: '3px',
+                    }}
+                  >
+                    Training &amp; Certificates
+                  </h2>
+                  <p style={{ margin: 0, fontSize: '11.5px', color: '#334155', lineHeight: 1.5 }}>
+                    {trainingEntry.value}
+                  </p>
+                </div>
+              )}
+            </div>
+          )}
+
+          {/* Personal Details */}
+          {personalRows.filter((r) => !['Full Name', 'Mobile No.', 'Email ID', 'Address'].includes(r.label)).length > 0 && (
             <div>
               <h2
                 style={{
                   margin: '0 0 6px',
                   fontFamily: headingFont,
-                  fontSize: '12.5px',
-                  fontWeight: 700,
-                  color: accentHex,
+                  fontSize: '12px',
+                  fontWeight: 800,
+                  color: theme.accentHex,
                   textTransform: 'uppercase',
-                  letterSpacing: '0.05em',
-                  borderBottom: '1px solid #cbd5e1',
+                  letterSpacing: '0.06em',
+                  borderBottom: isMonochrome
+                    ? `2px double ${theme.softBorder}`
+                    : `2px solid ${theme.accentHex}`,
                   paddingBottom: '3px',
                 }}
               >
@@ -846,61 +1113,52 @@ export const CvA4Preview: React.FC<CvA4PreviewProps> = ({ data, cutoffDate }) =>
             </div>
           )}
 
-        {/* Languages Known */}
-        {selectedLanguages.length > 0 && (
-          <div>
-            <h2
-              style={{
-                margin: '0 0 5px',
-                fontFamily: headingFont,
-                fontSize: '12.5px',
-                fontWeight: 700,
-                color: accentHex,
-                textTransform: 'uppercase',
-                letterSpacing: '0.05em',
-                borderBottom: '1px solid #cbd5e1',
-                paddingBottom: '3px',
-              }}
-            >
-              Languages Known
-            </h2>
-            <p style={{ margin: 0, fontSize: '12px', color: '#334155' }}>
-              {selectedLanguages.join('  ·  ')}
-            </p>
-          </div>
-        )}
+          {/* Languages Known */}
+          {selectedLanguages.length > 0 && (
+            <div>
+              <h2
+                style={{
+                  margin: '0 0 4px',
+                  fontFamily: headingFont,
+                  fontSize: '12px',
+                  fontWeight: 800,
+                  color: theme.accentHex,
+                  textTransform: 'uppercase',
+                  letterSpacing: '0.06em',
+                  borderBottom: isMonochrome
+                    ? `2px double ${theme.softBorder}`
+                    : `2px solid ${theme.accentHex}`,
+                  paddingBottom: '3px',
+                }}
+              >
+                Languages Known
+              </h2>
+              <p style={{ margin: 0, fontSize: '11.5px', color: '#334155' }}>
+                {selectedLanguages.join('  ·  ')}
+              </p>
+            </div>
+          )}
 
-        {/* Additional Details */}
-        {otherAdditional.length > 0 && (
-          <div>
-            <h2
-              style={{
-                margin: '0 0 6px',
-                fontFamily: headingFont,
-                fontSize: '12.5px',
-                fontWeight: 700,
-                color: accentHex,
-                textTransform: 'uppercase',
-                letterSpacing: '0.05em',
-                borderBottom: '1px solid #cbd5e1',
-                paddingBottom: '3px',
-              }}
-            >
-              Additional Information
-            </h2>
-            <div style={{ display: 'flex', flexDirection: 'column', gap: '5px', fontSize: '11.5px', color: '#334155' }}>
-              {otherAdditional.map((item) => (
+          {/* Remaining Additional Info */}
+          {(isFresher ? otherAdditional : [trainingEntry, ...otherAdditional].filter((x): x is NonNullable<typeof x> => Boolean(x))).length > 0 && (
+            <div style={{ display: 'flex', flexDirection: 'column', gap: '4px', fontSize: '11.5px', color: '#334155' }}>
+              {(isFresher
+                ? otherAdditional
+                : [trainingEntry, ...otherAdditional].filter((x): x is NonNullable<typeof x> => Boolean(x))
+              ).map((item) => (
                 <div key={item.label} style={{ lineHeight: 1.45 }}>
                   <strong style={{ color: '#0f172a' }}>{item.label}: </strong>
                   {item.value}
                 </div>
               ))}
             </div>
-          </div>
-        )}
+          )}
+        </div>
       </div>
 
-      {renderDeclarationBlock(isMonochrome ? '#0f172a' : '#cbd5e1')}
+      <div style={{ padding: isFresher ? '0 34px 28px' : '0' }}>
+        {renderDeclarationBlock(theme.primaryHex, isMonochrome)}
+      </div>
     </div>
   );
 };

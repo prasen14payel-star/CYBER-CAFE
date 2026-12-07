@@ -1,4 +1,4 @@
-import React, { useMemo, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Download,
   Plus,
@@ -12,21 +12,26 @@ import {
   Calendar,
   FileText,
   X,
+  ZoomIn,
+  Palette,
 } from 'lucide-react';
 import html2canvas from 'html2canvas-pro';
 import { jsPDF } from 'jspdf';
 import {
   ADDITIONAL_SAMPLE_TEXTS,
+  CV_ACCENT_THEMES,
   CV_TEMPLATES,
   EDUCATION_LEVEL_PRESETS,
   OBJECTIVE_PRESETS,
   QUICK_SKILLS,
   calculateExactAge,
   createInitialCvData,
+  createSampleCvData,
+  CvAccentThemeId,
   CvData,
   CvSectionToggles,
+  CvTemplateId,
 } from './cv/cvTypes';
-import { CvTemplateThumbnail } from './cv/CvTemplateThumbnails';
 import { CvA4Preview } from './cv/CvA4Preview';
 
 function readFileAsDataUrl(file: File): Promise<string> {
@@ -37,6 +42,103 @@ function readFileAsDataUrl(file: File): Promise<string> {
     reader.readAsDataURL(file);
   });
 }
+
+interface ScaledA4FrameProps {
+  data: CvData;
+  cutoffDate: string;
+  aspectClass?: string;
+  initialScale?: number;
+}
+
+const ScaledA4Frame: React.FC<ScaledA4FrameProps> = ({
+  data,
+  cutoffDate,
+  aspectClass = 'aspect-[794/1123]',
+  initialScale = 0.35,
+}) => {
+  const containerRef = useRef<HTMLDivElement | null>(null);
+  const [scale, setScale] = useState(initialScale);
+
+  useEffect(() => {
+    const el = containerRef.current;
+    if (!el) return;
+
+    const update = () => {
+      const width = el.clientWidth;
+      if (width > 0) {
+        setScale(width / 794);
+      }
+    };
+
+    update();
+    const observer = new ResizeObserver(update);
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, []);
+
+  return (
+    <div
+      ref={containerRef}
+      className={`relative w-full ${aspectClass} overflow-hidden bg-white select-none`}
+    >
+      <div
+        style={{
+          width: '794px',
+          transform: `scale(${scale})`,
+          transformOrigin: 'top left',
+          pointerEvents: 'none',
+        }}
+      >
+        <CvA4Preview data={data} cutoffDate={cutoffDate} />
+      </div>
+    </div>
+  );
+};
+
+interface AccentSwatchPickerProps {
+  value: CvAccentThemeId;
+  onChange: (themeId: CvAccentThemeId) => void;
+  compact?: boolean;
+}
+
+const AccentSwatchPicker: React.FC<AccentSwatchPickerProps> = ({
+  value,
+  onChange,
+  compact = false,
+}) => (
+  <div className="flex flex-wrap items-center gap-2">
+    <span className="inline-flex items-center gap-1.5 text-xs font-medium text-slate-300 shrink-0">
+      <Palette className="h-3.5 w-3.5 text-cyan-400" aria-hidden="true" />
+      {compact ? 'Accent:' : 'Template Accent Color:'}
+    </span>
+    <div className="flex flex-wrap items-center gap-1.5">
+      {CV_ACCENT_THEMES.map((theme) => {
+        const active = value === theme.id;
+        return (
+          <button
+            key={theme.id}
+            type="button"
+            onClick={() => onChange(theme.id)}
+            title={theme.label}
+            aria-label={`Accent color: ${theme.label}`}
+            aria-pressed={active}
+            className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1 text-[11px] font-medium whitespace-nowrap transition-all cursor-pointer ${
+              active
+                ? 'border-cyan-400 bg-slate-800 text-white ring-1 ring-cyan-400/50'
+                : 'border-slate-700/80 bg-slate-900/80 text-slate-300 hover:border-slate-500 hover:text-white'
+            }`}
+          >
+            <span
+              className="h-3 w-3 rounded-full border border-white/40 shrink-0"
+              style={{ backgroundColor: theme.swatchHex }}
+            />
+            <span>{theme.label}</span>
+          </button>
+        );
+      })}
+    </div>
+  </div>
+);
 
 export const AgeBioDataTool: React.FC = () => {
   const todayIso = new Date().toISOString().slice(0, 10);
@@ -52,11 +154,29 @@ export const AgeBioDataTool: React.FC = () => {
   const [step, setStep] = useState<1 | 2 | 3>(1);
   const [splitPreview, setSplitPreview] = useState(false);
   const [cv, setCv] = useState<CvData>(() => createInitialCvData(todayIso));
+  const [zoomTemplateId, setZoomTemplateId] = useState<CvTemplateId | null>(null);
   const [customSkill, setCustomSkill] = useState('');
   const [downloadingPdf, setDownloadingPdf] = useState(false);
   const [pdfMessage, setPdfMessage] = useState<string | null>(null);
 
   const captureContainerRef = useRef<HTMLDivElement | null>(null);
+
+  const samplePreviews = useMemo(
+    () =>
+      CV_TEMPLATES.map((tpl) => ({
+        meta: tpl,
+        sampleData: createSampleCvData(tpl.id, cv.accentTheme),
+      })),
+    [cv.accentTheme]
+  );
+
+  const zoomedTemplate = useMemo(
+    () =>
+      zoomTemplateId
+        ? samplePreviews.find((item) => item.meta.id === zoomTemplateId) ?? null
+        : null,
+    [zoomTemplateId, samplePreviews]
+  );
 
   const calcAge = useMemo(
     () => calculateExactAge(calcDob, cutoffDate),
@@ -385,47 +505,128 @@ export const AgeBioDataTool: React.FC = () => {
                     Step 1: Choose a Print-Ready A4 CV / Bio-Data Template
                   </h4>
                   <p className="text-xs text-slate-400">
-                    You can switch between any of these 6 templates anytime while editing or previewing.
+                    Inspect live A4 samples below, zoom any design, or customize the accent theme anytime.
                   </p>
                 </div>
                 <button
                   type="button"
                   onClick={() => setStep(2)}
-                  className="inline-flex items-center gap-2 rounded-xl bg-cyan-500 px-5 py-2.5 text-sm font-semibold text-slate-950 hover:bg-cyan-400 cursor-pointer"
+                  className="inline-flex items-center gap-2 rounded-xl bg-cyan-500 px-5 py-2.5 text-sm font-semibold text-slate-950 hover:bg-cyan-400 whitespace-nowrap shrink-0 cursor-pointer"
                 >
                   Next: Fill Optional Sections
                   <ArrowRight className="h-4 w-4" aria-hidden="true" />
                 </button>
               </div>
 
-              <div className="grid gap-3.5 sm:grid-cols-2 lg:grid-cols-3">
-                {CV_TEMPLATES.map((tpl) => {
-                  const selected = cv.templateId === tpl.id;
+              {/* Accent Color Swatch Bar */}
+              <div className="rounded-xl border border-slate-800 bg-slate-900/70 px-4 py-3">
+                <AccentSwatchPicker
+                  value={cv.accentTheme}
+                  onChange={(themeId) => setCv((p) => ({ ...p, accentTheme: themeId }))}
+                />
+              </div>
+
+              {/* 6 Large Realistic Mini-A4 Template Cards */}
+              <div className="grid gap-5 sm:grid-cols-2 lg:grid-cols-3">
+                {samplePreviews.map(({ meta, sampleData }) => {
+                  const selected = cv.templateId === meta.id;
                   return (
-                    <button
-                      key={tpl.id}
-                      type="button"
-                      onClick={() => setCv((prev) => ({ ...prev, templateId: tpl.id }))}
-                      className={`flex items-start gap-3.5 rounded-2xl border p-4 text-left transition-all cursor-pointer ${
+                    <div
+                      key={meta.id}
+                      onClick={() => setCv((prev) => ({ ...prev, templateId: meta.id }))}
+                      role="button"
+                      tabIndex={0}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter' || e.key === ' ') {
+                          e.preventDefault();
+                          setCv((prev) => ({ ...prev, templateId: meta.id }));
+                        }
+                      }}
+                      className={`group flex flex-col rounded-2xl border p-3.5 text-left transition-all cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cyan-400 ${
                         selected
-                          ? 'border-cyan-400 bg-slate-900/95 ring-1 ring-cyan-400/50'
-                          : 'border-slate-800 bg-slate-900/50 hover:border-slate-600'
+                          ? 'border-cyan-400 bg-slate-900 ring-1 ring-cyan-400/50 shadow-lg shadow-cyan-950/30'
+                          : 'border-slate-800 bg-slate-900/60 hover:border-slate-600'
                       }`}
                     >
-                      <CvTemplateThumbnail templateId={tpl.id} />
-                      <div className="min-w-0 flex-1 space-y-1">
-                        <div className="flex items-center justify-between gap-1">
-                          <h5 className="font-display text-sm font-bold text-white leading-snug">
-                            {tpl.name}
-                          </h5>
-                          {selected && (
-                            <Check className="h-4 w-4 text-cyan-400 shrink-0" aria-hidden="true" />
-                          )}
-                        </div>
-                        <p className="text-xs text-slate-300 leading-relaxed">{tpl.tagline}</p>
-                        <p className="text-[11px] text-emerald-400 pt-1">Best for: {tpl.bestFor}</p>
+                      {/* Tall Scaled Mini-A4 Document Preview (~1:1.35) */}
+                      <div className="relative overflow-hidden rounded-xl border border-slate-700/90 bg-white shadow-md">
+                        <ScaledA4Frame
+                          data={sampleData}
+                          cutoffDate={cutoffDate}
+                          aspectClass="aspect-[1/1.35]"
+                          initialScale={0.36}
+                        />
+
+                        {/* Hover / Top-right Zoom Sample Action */}
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            setZoomTemplateId(meta.id);
+                          }}
+                          className="absolute bottom-2.5 right-2.5 inline-flex items-center gap-1.5 rounded-lg bg-slate-950/90 border border-slate-700 px-2.5 py-1.5 text-[11px] font-semibold text-white shadow-lg backdrop-blur-sm hover:border-cyan-400 hover:text-cyan-300 transition-colors cursor-pointer"
+                        >
+                          <Eye className="h-3.5 w-3.5 text-cyan-400" aria-hidden="true" />
+                          Zoom Sample
+                        </button>
+
+                        {selected && (
+                          <div className="absolute top-2.5 right-2.5 inline-flex items-center gap-1 rounded-lg bg-cyan-500 px-2.5 py-1 text-[11px] font-bold text-slate-950 shadow">
+                            <Check className="h-3 w-3" aria-hidden="true" />
+                            Selected
+                          </div>
+                        )}
                       </div>
-                    </button>
+
+                      {/* Card Footer Metadata & Actions */}
+                      <div className="mt-3.5 flex flex-1 flex-col justify-between gap-2.5 px-0.5">
+                        <div className="space-y-1">
+                          <h5 className="font-display text-sm font-bold text-white leading-snug">
+                            {meta.name}
+                          </h5>
+                          <p className="text-xs text-slate-300 leading-relaxed">{meta.tagline}</p>
+                          <p className="text-[11px] text-emerald-400 pt-0.5">
+                            Best for: {meta.bestFor}
+                          </p>
+                        </div>
+
+                        <div className="flex items-center gap-2 pt-1 border-t border-slate-800/80">
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              setCv((prev) => ({ ...prev, templateId: meta.id }));
+                            }}
+                            className={`flex-1 inline-flex items-center justify-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold transition-colors cursor-pointer ${
+                              selected
+                                ? 'bg-cyan-500 text-slate-950'
+                                : 'border border-slate-700 bg-slate-950 text-slate-200 hover:border-cyan-400 hover:text-white'
+                            }`}
+                          >
+                            {selected ? (
+                              <>
+                                <Check className="h-3.5 w-3.5" aria-hidden="true" />
+                                Selected Template
+                              </>
+                            ) : (
+                              'Select Template'
+                            )}
+                          </button>
+
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              setZoomTemplateId(meta.id);
+                            }}
+                            aria-label={`Zoom ${meta.name} sample`}
+                            className="inline-flex items-center justify-center rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1.5 text-xs text-slate-300 hover:border-cyan-400 hover:text-cyan-300 cursor-pointer"
+                          >
+                            <ZoomIn className="h-3.5 w-3.5" aria-hidden="true" />
+                          </button>
+                        </div>
+                      </div>
+                    </div>
                   );
                 })}
               </div>
@@ -1229,7 +1430,7 @@ export const AgeBioDataTool: React.FC = () => {
                 {/* Right Live Split Preview Column */}
                 {splitPreview && (
                   <div className="lg:col-span-5 sticky top-2 space-y-2">
-                    <div className="flex items-center justify-between text-xs text-slate-400">
+                    <div className="flex items-center justify-between gap-2 text-xs text-slate-400">
                       <span>Live A4 Preview</span>
                       <select
                         value={cv.templateId}
@@ -1249,9 +1450,9 @@ export const AgeBioDataTool: React.FC = () => {
                         ))}
                       </select>
                     </div>
-                    <div className="overflow-auto rounded-xl border border-slate-700 bg-slate-950 p-3 max-h-[70vh]">
-                      <div className="origin-top-left scale-[0.46] sm:scale-[0.52]" style={{ width: '794px' }}>
-                        <CvA4Preview data={cv} cutoffDate={cutoffDate} />
+                    <div className="overflow-auto rounded-xl border border-slate-700 bg-slate-950 p-2.5 max-h-[72vh]">
+                      <div className="rounded-lg overflow-hidden shadow-lg">
+                        <ScaledA4Frame data={cv} cutoffDate={cutoffDate} initialScale={0.48} />
                       </div>
                     </div>
                   </div>
@@ -1269,7 +1470,7 @@ export const AgeBioDataTool: React.FC = () => {
                     Step 3: Live A4 Preview &amp; High-Quality PDF Download
                   </h4>
                   <p className="text-xs text-slate-400">
-                    Switch templates anytime below or jump back to edit any detail before downloading.
+                    Switch templates or accent colors anytime below before downloading your 300 DPI A4 PDF.
                   </p>
                 </div>
 
@@ -1277,7 +1478,7 @@ export const AgeBioDataTool: React.FC = () => {
                   <button
                     type="button"
                     onClick={() => setStep(2)}
-                    className="inline-flex items-center gap-1.5 rounded-xl border border-slate-700 bg-slate-900 px-4 py-2.5 text-xs font-semibold text-slate-200 hover:border-cyan-400 hover:text-white cursor-pointer"
+                    className="inline-flex items-center gap-1.5 rounded-xl border border-slate-700 bg-slate-900 px-4 py-2.5 text-xs font-semibold text-slate-200 hover:border-cyan-400 hover:text-white whitespace-nowrap cursor-pointer"
                   >
                     <ArrowLeft className="h-3.5 w-3.5" /> Edit Details
                   </button>
@@ -1286,7 +1487,7 @@ export const AgeBioDataTool: React.FC = () => {
                     type="button"
                     onClick={handleDownloadHighQualityPdf}
                     disabled={downloadingPdf}
-                    className="inline-flex items-center gap-2 rounded-xl bg-emerald-500 px-5 py-2.5 text-sm font-semibold text-slate-950 hover:bg-emerald-400 disabled:opacity-50 transition-colors cursor-pointer"
+                    className="inline-flex items-center gap-2 rounded-xl bg-emerald-500 px-5 py-2.5 text-sm font-semibold text-slate-950 hover:bg-emerald-400 disabled:opacity-50 transition-colors whitespace-nowrap cursor-pointer"
                   >
                     <Download className="h-4 w-4" aria-hidden="true" />
                     {downloadingPdf ? 'Rendering 300 DPI PDF...' : 'Download High-Quality A4 PDF'}
@@ -1294,25 +1495,34 @@ export const AgeBioDataTool: React.FC = () => {
                 </div>
               </div>
 
-              {/* On-the-fly Template Switcher Bar */}
-              <div className="flex items-center gap-1.5 overflow-x-auto pb-1">
-                {CV_TEMPLATES.map((tpl) => {
-                  const active = cv.templateId === tpl.id;
-                  return (
-                    <button
-                      key={tpl.id}
-                      type="button"
-                      onClick={() => setCv((p) => ({ ...p, templateId: tpl.id }))}
-                      className={`rounded-lg px-3 py-1.5 text-xs font-medium whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
-                        active
-                          ? 'bg-cyan-500 text-slate-950'
-                          : 'border border-slate-700 bg-slate-900 text-slate-300 hover:text-white'
-                      }`}
-                    >
-                      {tpl.name}
-                    </button>
-                  );
-                })}
+              {/* On-the-fly Template Switcher Bar + Accent Swatches */}
+              <div className="space-y-3 rounded-xl border border-slate-800 bg-slate-900/70 p-3.5">
+                <div className="flex items-center gap-1.5 overflow-x-auto pb-1">
+                  {CV_TEMPLATES.map((tpl) => {
+                    const active = cv.templateId === tpl.id;
+                    return (
+                      <button
+                        key={tpl.id}
+                        type="button"
+                        onClick={() => setCv((p) => ({ ...p, templateId: tpl.id }))}
+                        className={`rounded-lg px-3 py-1.5 text-xs font-medium whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
+                          active
+                            ? 'bg-cyan-500 text-slate-950'
+                            : 'border border-slate-700 bg-slate-900 text-slate-300 hover:text-white'
+                        }`}
+                      >
+                        {tpl.name}
+                      </button>
+                    );
+                  })}
+                </div>
+
+                <div className="border-t border-slate-800 pt-2.5">
+                  <AccentSwatchPicker
+                    value={cv.accentTheme}
+                    onChange={(themeId) => setCv((p) => ({ ...p, accentTheme: themeId }))}
+                  />
+                </div>
               </div>
 
               {pdfMessage && (
@@ -1322,12 +1532,79 @@ export const AgeBioDataTool: React.FC = () => {
               )}
 
               {/* Crisp Scaled A4 Viewport */}
-              <div className="overflow-auto rounded-2xl border border-slate-800 bg-slate-950 p-4 sm:p-6 flex justify-center">
-                <div
-                  className="shadow-2xl origin-top scale-[0.42] sm:scale-[0.68] md:scale-[0.82]"
-                  style={{ width: '794px', marginBottom: '-140px' }}
-                >
-                  <CvA4Preview data={cv} cutoffDate={cutoffDate} />
+              <div className="rounded-2xl border border-slate-800 bg-slate-950 p-3 sm:p-6 flex justify-center">
+                <div className="w-full max-w-[700px] rounded-xl overflow-hidden shadow-2xl border border-slate-700">
+                  <ScaledA4Frame data={cv} cutoffDate={cutoffDate} initialScale={0.82} />
+                </div>
+              </div>
+            </div>
+          )}
+
+          {/* FULL-SIZE SAMPLE ZOOM MODAL */}
+          {zoomedTemplate && (
+            <div
+              className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/85 backdrop-blur-md p-3 sm:p-6"
+              role="dialog"
+              aria-modal="true"
+              aria-label={`Full-size sample preview for ${zoomedTemplate.meta.name}`}
+              onClick={() => setZoomTemplateId(null)}
+            >
+              <div
+                className="relative flex w-full max-w-4xl max-h-[92vh] flex-col rounded-2xl border border-slate-700 bg-slate-900 shadow-2xl overflow-hidden"
+                onClick={(e) => e.stopPropagation()}
+              >
+                {/* Modal Header */}
+                <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-800 px-4 py-3.5 sm:px-6">
+                  <div className="min-w-0">
+                    <h4 className="font-display text-base sm:text-lg font-bold text-white">
+                      {zoomedTemplate.meta.name}
+                    </h4>
+                    <p className="text-xs text-slate-400">
+                      {zoomedTemplate.meta.tagline} · Best for: {zoomedTemplate.meta.bestFor}
+                    </p>
+                  </div>
+                  <div className="flex items-center gap-2 shrink-0">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setCv((p) => ({ ...p, templateId: zoomedTemplate.meta.id }));
+                        setZoomTemplateId(null);
+                        setStep(2);
+                      }}
+                      className="inline-flex items-center gap-1.5 rounded-xl bg-cyan-500 px-4 py-2 text-xs sm:text-sm font-semibold text-slate-950 hover:bg-cyan-400 whitespace-nowrap cursor-pointer"
+                    >
+                      <Check className="h-4 w-4" aria-hidden="true" />
+                      Use This Template
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setZoomTemplateId(null)}
+                      aria-label="Close sample preview"
+                      className="rounded-lg border border-slate-700 bg-slate-950 p-2 text-slate-300 hover:border-slate-500 hover:text-white cursor-pointer"
+                    >
+                      <X className="h-4 w-4" aria-hidden="true" />
+                    </button>
+                  </div>
+                </div>
+
+                {/* Live Theme Swatches inside Zoom Modal */}
+                <div className="border-b border-slate-800 bg-slate-950/60 px-4 py-2.5 sm:px-6">
+                  <AccentSwatchPicker
+                    compact
+                    value={cv.accentTheme}
+                    onChange={(themeId) => setCv((p) => ({ ...p, accentTheme: themeId }))}
+                  />
+                </div>
+
+                {/* Full A4 Sample Scroll Area */}
+                <div className="flex-1 overflow-y-auto bg-slate-950 p-4 sm:p-6 flex justify-center">
+                  <div className="w-full max-w-[720px] rounded-lg overflow-hidden shadow-2xl border border-slate-700 h-fit">
+                    <ScaledA4Frame
+                      data={zoomedTemplate.sampleData}
+                      cutoffDate={cutoffDate}
+                      initialScale={0.85}
+                    />
+                  </div>
                 </div>
               </div>
             </div>
