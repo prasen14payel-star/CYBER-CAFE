@@ -166,7 +166,11 @@ export const SmartToolsDock: React.FC<SmartToolsDockProps> = ({
             aria-modal="true"
             aria-labelledby="active-tool-title"
           >
-            <div className="glass-panel flex max-h-[92vh] w-full max-w-3xl flex-col rounded-2xl shadow-2xl">
+            <div
+              className={`glass-panel flex max-h-[92vh] w-full flex-col rounded-2xl shadow-2xl ${
+                activeDef.id === 'age-biodata' ? 'max-w-6xl' : 'max-w-3xl'
+              }`}
+            >
               <div className="flex items-center justify-between gap-4 border-b border-slate-800 px-6 py-4">
                 <div className="flex items-center gap-3.5 min-w-0">
                   <ToolSvgIcon toolId={activeDef.id} className="h-9 w-9 shrink-0" />

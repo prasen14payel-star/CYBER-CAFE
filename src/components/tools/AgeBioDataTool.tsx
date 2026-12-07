@@ -1,436 +1,1355 @@
-import React, { useMemo, useState } from 'react';
-import { Download, Plus, Trash2, Upload } from 'lucide-react';
+import React, { useMemo, useRef, useState } from 'react';
+import {
+  Download,
+  Plus,
+  Trash2,
+  Upload,
+  Check,
+  Eye,
+  Sparkles,
+  ArrowRight,
+  ArrowLeft,
+  Calendar,
+  FileText,
+  X,
+} from 'lucide-react';
+import html2canvas from 'html2canvas-pro';
 import { jsPDF } from 'jspdf';
-import { loadImageFromFile } from '../../utils/canvasAndPdfHelpers';
+import {
+  ADDITIONAL_SAMPLE_TEXTS,
+  CV_TEMPLATES,
+  EDUCATION_LEVEL_PRESETS,
+  OBJECTIVE_PRESETS,
+  QUICK_SKILLS,
+  calculateExactAge,
+  createInitialCvData,
+  CvData,
+  CvSectionToggles,
+} from './cv/cvTypes';
+import { CvTemplateThumbnail } from './cv/CvTemplateThumbnails';
+import { CvA4Preview } from './cv/CvA4Preview';
 
-interface EduRow {
-  exam: string;
-  board: string;
-  year: string;
-  percentage: string;
-}
-
-function calculateExactAge(dobStr: string, cutoffStr: string) {
-  if (!dobStr || !cutoffStr) return null;
-  const dob = new Date(`${dobStr}T00:00:00`);
-  const cutoff = new Date(`${cutoffStr}T00:00:00`);
-  if (Number.isNaN(dob.getTime()) || Number.isNaN(cutoff.getTime()) || cutoff < dob) {
-    return null;
-  }
-
-  let years = cutoff.getFullYear() - dob.getFullYear();
-  let months = cutoff.getMonth() - dob.getMonth();
-  let days = cutoff.getDate() - dob.getDate();
-
-  if (days < 0) {
-    const prevMonthLastDay = new Date(cutoff.getFullYear(), cutoff.getMonth(), 0).getDate();
-    days += prevMonthLastDay;
-    months -= 1;
-  }
-  if (months < 0) {
-    months += 12;
-    years -= 1;
-  }
-
-  const totalDays = Math.floor((cutoff.getTime() - dob.getTime()) / (1000 * 60 * 60 * 24));
-  return { years, months, days, totalDays };
+function readFileAsDataUrl(file: File): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(String(reader.result));
+    reader.onerror = () => reject(new Error('Could not read image file.'));
+    reader.readAsDataURL(file);
+  });
 }
 
 export const AgeBioDataTool: React.FC = () => {
   const todayIso = new Date().toISOString().slice(0, 10);
 
-  // Age Calculator State
-  const [dob, setDob] = useState('2001-05-14');
+  // Top mode: Age Calculator OR 3-Step CV & Bio-Data Studio
+  const [studioTab, setStudioTab] = useState<'cv-studio' | 'age-calc'>('cv-studio');
+
+  // Age Calculator State (intact + synced with CV DOB)
+  const [calcDob, setCalcDob] = useState('2001-05-14');
   const [cutoffDate, setCutoffDate] = useState(todayIso);
 
-  // Bio-Data / CV State
-  const [fullName, setFullName] = useState('');
-  const [fatherName, setFatherName] = useState('');
-  const [gender, setGender] = useState('Male');
-  const [category, setCategory] = useState('General');
-  const [mobile, setMobile] = useState('');
-  const [email, setEmail] = useState('');
-  const [address, setAddress] = useState('');
-  const [languages, setLanguages] = useState('Bengali, English, Hindi');
-  const [skills, setSkills] = useState('MS Word, Excel, PowerPoint, Tally & Online Operations');
-  const [experience, setExperience] = useState('Fresher');
-  const [photoFile, setPhotoFile] = useState<File | null>(null);
-  const [eduRows, setEduRows] = useState<EduRow[]>([
-    { exam: 'Madhyamik (10th)', board: 'WBBSE', year: '2017', percentage: '78%' },
-    { exam: 'Higher Secondary (12th)', board: 'WBCHSE', year: '2019', percentage: '75%' },
-  ]);
+  // 3-Step CV Studio State
+  const [step, setStep] = useState<1 | 2 | 3>(1);
+  const [splitPreview, setSplitPreview] = useState(false);
+  const [cv, setCv] = useState<CvData>(() => createInitialCvData(todayIso));
+  const [customSkill, setCustomSkill] = useState('');
+  const [downloadingPdf, setDownloadingPdf] = useState(false);
+  const [pdfMessage, setPdfMessage] = useState<string | null>(null);
 
-  const age = useMemo(() => calculateExactAge(dob, cutoffDate), [dob, cutoffDate]);
+  const captureContainerRef = useRef<HTMLDivElement | null>(null);
 
-  const handleAddEdu = () => {
-    setEduRows((prev) => [...prev, { exam: '', board: '', year: '', percentage: '' }]);
+  const calcAge = useMemo(
+    () => calculateExactAge(calcDob, cutoffDate),
+    [calcDob, cutoffDate]
+  );
+
+  const cvAge = useMemo(
+    () => (cv.dob ? calculateExactAge(cv.dob, cutoffDate) : null),
+    [cv.dob, cutoffDate]
+  );
+
+  const toggleSection = (key: keyof CvSectionToggles) => {
+    setCv((prev) => ({
+      ...prev,
+      sections: { ...prev.sections, [key]: !prev.sections[key] },
+    }));
   };
 
-  const handleUpdateEdu = (idx: number, field: keyof EduRow, val: string) => {
-    setEduRows((prev) =>
-      prev.map((row, i) => (i === idx ? { ...row, [field]: val } : row))
-    );
+  const handlePhotoUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const f = e.target.files?.[0];
+    if (!f) return;
+    const dataUrl = await readFileAsDataUrl(f);
+    setCv((prev) => ({ ...prev, photoDataUrl: dataUrl }));
   };
 
-  const handleDownloadBioDataPdf = async () => {
-    const pdf = new jsPDF({ orientation: 'portrait', unit: 'mm', format: 'a4' });
-    const pageW = pdf.internal.pageSize.getWidth();
-    let y = 18;
+  const handleSignatureUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const f = e.target.files?.[0];
+    if (!f) return;
+    const dataUrl = await readFileAsDataUrl(f);
+    setCv((prev) => ({ ...prev, signatureDataUrl: dataUrl }));
+  };
 
-    // Header
-    pdf.setFillColor(15, 23, 42);
-    pdf.rect(0, 0, pageW, 28, 'F');
-    pdf.setTextColor(255, 255, 255);
-    pdf.setFont('helvetica', 'bold');
-    pdf.setFontSize(18);
-    pdf.text('CURRICULUM VITAE / BIO-DATA', 14, 14);
-    pdf.setFont('helvetica', 'normal');
-    pdf.setFontSize(9.5);
-    pdf.setTextColor(186, 230, 253);
-    pdf.text(`${fullName || 'Applicant Bio-Data'}  |  Mobile: ${mobile || '-'}`, 14, 21.5);
+  const addEducationRow = (presetExam = '') => {
+    setCv((prev) => ({
+      ...prev,
+      education: [
+        ...prev.education,
+        {
+          id: `edu-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+          exam: presetExam,
+          board: '',
+          year: '',
+          percentage: '',
+        },
+      ],
+    }));
+  };
 
-    y = 38;
+  const updateEducationRow = (
+    id: string,
+    field: 'exam' | 'board' | 'year' | 'percentage',
+    value: string
+  ) => {
+    setCv((prev) => ({
+      ...prev,
+      education: prev.education.map((r) => (r.id === id ? { ...r, [field]: value } : r)),
+    }));
+  };
 
-    // Optional Photo on top-right
-    if (photoFile) {
-      try {
-        const img = await loadImageFromFile(photoFile);
-        const canvas = document.createElement('canvas');
-        canvas.width = 300;
-        canvas.height = 380;
-        const ctx = canvas.getContext('2d');
-        if (ctx) {
-          ctx.fillStyle = '#ffffff';
-          ctx.fillRect(0, 0, 300, 380);
-          ctx.drawImage(img, 0, 0, 300, 380);
-          const photoData = canvas.toDataURL('image/jpeg', 0.9);
-          pdf.addImage(photoData, 'JPEG', pageW - 44, 34, 30, 38);
-          pdf.setDrawColor(148, 163, 184);
-          pdf.rect(pageW - 44, 34, 30, 38);
+  const removeEducationRow = (id: string) => {
+    setCv((prev) => ({
+      ...prev,
+      education: prev.education.filter((r) => r.id !== id),
+    }));
+  };
+
+  const addExperienceRow = () => {
+    setCv((prev) => ({
+      ...prev,
+      isFresher: false,
+      sections: { ...prev.sections, experience: true },
+      experience: [
+        ...prev.experience,
+        {
+          id: `exp-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+          company: '',
+          position: '',
+          period: '',
+          responsibilities: '',
+        },
+      ],
+    }));
+  };
+
+  const updateExperienceRow = (
+    id: string,
+    field: 'company' | 'position' | 'period' | 'responsibilities',
+    value: string
+  ) => {
+    setCv((prev) => ({
+      ...prev,
+      experience: prev.experience.map((r) => (r.id === id ? { ...r, [field]: value } : r)),
+    }));
+  };
+
+  const toggleSkill = (skill: string) => {
+    setCv((prev) => {
+      const exists = prev.skills.includes(skill);
+      return {
+        ...prev,
+        skills: exists ? prev.skills.filter((s) => s !== skill) : [...prev.skills, skill],
+      };
+    });
+  };
+
+  const addCustomSkill = () => {
+    const trimmed = customSkill.trim();
+    if (!trimmed) return;
+    if (!cv.skills.includes(trimmed)) {
+      setCv((prev) => ({ ...prev, skills: [...prev.skills, trimmed] }));
+    }
+    setCustomSkill('');
+  };
+
+  const toggleLanguage = (
+    langName: string,
+    field: 'selected' | 'read' | 'write' | 'speak'
+  ) => {
+    setCv((prev) => ({
+      ...prev,
+      languages: prev.languages.map((l) =>
+        l.name === langName ? { ...l, [field]: !l[field] } : l
+      ),
+    }));
+  };
+
+  const handleDownloadHighQualityPdf = async () => {
+    const target = captureContainerRef.current?.querySelector('#cv-a4-sheet') as HTMLElement | null;
+    if (!target) return;
+
+    setDownloadingPdf(true);
+    setPdfMessage(null);
+    try {
+      const canvas = await html2canvas(target, {
+        scale: 3, // Crisp ~300 DPI equivalent
+        useCORS: true,
+        backgroundColor: '#ffffff',
+        logging: false,
+      });
+
+      const imgData = canvas.toDataURL('image/jpeg', 0.96);
+      const pdf = new jsPDF({
+        orientation: 'portrait',
+        unit: 'mm',
+        format: 'a4',
+      });
+
+      const pageW = pdf.internal.pageSize.getWidth(); // 210mm
+      const pageH = pdf.internal.pageSize.getHeight(); // 297mm
+      const imgH = (canvas.height * pageW) / canvas.width;
+
+      if (imgH <= pageH + 1.5) {
+        pdf.addImage(imgData, 'JPEG', 0, 0, pageW, Math.min(imgH, pageH));
+      } else {
+        // Multi-page pagination cleanly if user added lots of experience/education rows
+        let remainingHeight = imgH;
+        let positionY = 0;
+        while (remainingHeight > 0) {
+          pdf.addImage(imgData, 'JPEG', 0, positionY, pageW, imgH);
+          remainingHeight -= pageH;
+          if (remainingHeight > 2) {
+            pdf.addPage();
+            positionY -= pageH;
+          }
         }
-      } catch {
-        // Ignore broken photo cleanly
       }
+
+      const safeName =
+        (cv.fullName || 'biodata').trim().toLowerCase().replace(/[^a-z0-9]+/g, '-') || 'cv';
+      pdf.save(`jit-${safeName}-${cv.templateId}.pdf`);
+      setPdfMessage('High-Quality A4 PDF downloaded successfully.');
+    } catch {
+      setPdfMessage('PDF export could not complete. Try removing unsupported image formats.');
+    } finally {
+      setDownloadingPdf(false);
     }
-
-    const drawSectionTitle = (title: string) => {
-      pdf.setFont('helvetica', 'bold');
-      pdf.setFontSize(11.5);
-      pdf.setTextColor(15, 23, 42);
-      pdf.text(title, 14, y);
-      pdf.setDrawColor(6, 182, 212);
-      pdf.setLineWidth(0.5);
-      pdf.line(14, y + 1.8, pageW - 14, y + 1.8);
-      y += 8;
-    };
-
-    const drawField = (label: string, value: string, maxW = 135) => {
-      pdf.setFont('helvetica', 'bold');
-      pdf.setFontSize(10);
-      pdf.setTextColor(51, 65, 85);
-      pdf.text(`${label}:`, 14, y);
-      pdf.setFont('helvetica', 'normal');
-      pdf.setTextColor(15, 23, 42);
-      const wrapped = pdf.splitTextToSize(value || '-', maxW - 42);
-      pdf.text(wrapped, 58, y);
-      y += Math.max(6.2, wrapped.length * 5);
-    };
-
-    drawSectionTitle('PERSONAL DETAILS');
-    drawField('Full Name', fullName || '-');
-    drawField("Father's Name", fatherName || '-');
-    drawField(
-      'Date of Birth',
-      dob + (age ? ` (Age: ${age.years} Yrs, ${age.months} Mos, ${age.days} Days)` : '')
-    );
-    drawField('Gender / Category', `${gender} / ${category}`);
-    drawField('Mobile Number', mobile || '-');
-    drawField('Email Address', email || '-');
-    drawField('Residential Address', address || '-', 175);
-    drawField('Languages Known', languages || '-', 175);
-
-    y += 4;
-    drawSectionTitle('EDUCATIONAL QUALIFICATIONS');
-
-    // Table header
-    pdf.setFillColor(241, 245, 249);
-    pdf.rect(14, y - 4, pageW - 28, 7, 'F');
-    pdf.setFont('helvetica', 'bold');
-    pdf.setFontSize(9.5);
-    pdf.setTextColor(15, 23, 42);
-    pdf.text('Examination', 16, y);
-    pdf.text('Board / University', 68, y);
-    pdf.text('Year', 138, y);
-    pdf.text('Marks / %', 166, y);
-    y += 7;
-
-    pdf.setFont('helvetica', 'normal');
-    for (const row of eduRows) {
-      if (!row.exam && !row.board) continue;
-      pdf.text(row.exam.slice(0, 26), 16, y);
-      pdf.text(row.board.slice(0, 32), 68, y);
-      pdf.text(row.year.slice(0, 8), 138, y);
-      pdf.text(row.percentage.slice(0, 10), 166, y);
-      pdf.setDrawColor(226, 232, 240);
-      pdf.line(14, y + 2, pageW - 14, y + 2);
-      y += 7;
-    }
-
-    y += 5;
-    drawSectionTitle('COMPUTER SKILLS & EXPERIENCE');
-    drawField('Computer & Skills', skills || '-', 175);
-    drawField('Work Experience', experience || 'Fresher', 175);
-
-    y += 10;
-    pdf.setFont('helvetica', 'italic');
-    pdf.setFontSize(9.5);
-    pdf.setTextColor(71, 85, 105);
-    pdf.text(
-      'Declaration: I hereby declare that all the information furnished above is true to the best of my knowledge.',
-      14,
-      y
-    );
-
-    y += 14;
-    pdf.setFont('helvetica', 'normal');
-    pdf.text(`Date: ${todayIso}`, 14, y);
-    pdf.setFont('helvetica', 'bold');
-    pdf.text(`Signature: ${fullName || '________________'}`, pageW - 65, y);
-
-    const safeName = (fullName || 'biodata').trim().toLowerCase().replace(/[^a-z0-9]+/g, '-');
-    pdf.save(`jit-biodata-${safeName}.pdf`);
   };
 
   return (
-    <div className="space-y-6">
-      {/* Part A: Exact Age Calculator */}
-      <div className="rounded-xl border border-slate-800 bg-slate-900/70 p-4 space-y-4">
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <h4 className="font-display text-base font-semibold text-white">
-            1. Exact Age Calculator (Exam Cutoff Date)
-          </h4>
-          <div className="flex gap-1.5 text-xs">
+    <div className="space-y-5">
+      {/* Top Studio Mode Switcher */}
+      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-800 pb-4">
+        <div className="flex items-center gap-2">
+          <button
+            type="button"
+            onClick={() => setStudioTab('cv-studio')}
+            className={`inline-flex items-center gap-2 rounded-lg px-4 py-2 text-xs sm:text-sm font-semibold transition-colors cursor-pointer ${
+              studioTab === 'cv-studio'
+                ? 'bg-cyan-500 text-slate-950'
+                : 'border border-slate-700 bg-slate-900 text-slate-300 hover:text-white'
+            }`}
+          >
+            <FileText className="h-4 w-4" aria-hidden="true" />
+            CV &amp; Bio-Data Builder Studio
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setStudioTab('age-calc')}
+            className={`inline-flex items-center gap-2 rounded-lg px-4 py-2 text-xs sm:text-sm font-semibold transition-colors cursor-pointer ${
+              studioTab === 'age-calc'
+                ? 'bg-emerald-500 text-slate-950'
+                : 'border border-slate-700 bg-slate-900 text-slate-300 hover:text-white'
+            }`}
+          >
+            <Calendar className="h-4 w-4" aria-hidden="true" />
+            Exam Cutoff Age Calculator
+          </button>
+        </div>
+
+        {studioTab === 'cv-studio' && (
+          <div className="flex items-center gap-1.5 text-xs">
             {[
-              { label: 'Today', date: todayIso },
-              { label: '01-01-2026', date: '2026-01-01' },
-              { label: '01-07-2026', date: '2026-07-01' },
-            ].map((preset) => (
+              { num: 1 as const, label: '1. Template' },
+              { num: 2 as const, label: '2. Details' },
+              { num: 3 as const, label: '3. Preview & PDF' },
+            ].map((s) => (
               <button
-                key={preset.label}
+                key={s.num}
                 type="button"
-                onClick={() => setCutoffDate(preset.date)}
-                className="rounded-md border border-slate-700 bg-slate-900 px-2.5 py-1 text-slate-300 hover:border-cyan-400 hover:text-white cursor-pointer"
+                onClick={() => setStep(s.num)}
+                className={`rounded-lg px-3 py-1.5 font-medium transition-colors cursor-pointer ${
+                  step === s.num
+                    ? 'bg-emerald-500 text-slate-950'
+                    : 'bg-slate-900 border border-slate-800 text-slate-400 hover:text-white'
+                }`}
               >
-                {preset.label}
+                {s.label}
               </button>
             ))}
           </div>
-        </div>
-
-        <div className="grid gap-3 sm:grid-cols-2">
-          <div>
-            <label className="block text-xs text-slate-400 mb-1">Date of Birth</label>
-            <input
-              type="date"
-              value={dob}
-              onChange={(e) => setDob(e.target.value)}
-              className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 font-mono text-sm text-white"
-            />
-          </div>
-          <div>
-            <label className="block text-xs text-slate-400 mb-1">Age as on (Cutoff Date)</label>
-            <input
-              type="date"
-              value={cutoffDate}
-              onChange={(e) => setCutoffDate(e.target.value)}
-              className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 font-mono text-sm text-white"
-            />
-          </div>
-        </div>
-
-        {age ? (
-          <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg bg-slate-950/90 border border-emerald-500/30 px-4 py-3">
-            <p className="font-mono text-base sm:text-lg font-bold text-emerald-400 tabular-nums">
-              {age.years} Years · {age.months} Months · {age.days} Days
-            </p>
-            <p className="font-mono text-xs text-slate-400 tabular-nums">
-              Total: {age.totalDays.toLocaleString('en-IN')} Days
-            </p>
-          </div>
-        ) : (
-          <p className="text-xs text-amber-400">Select a cutoff date after Date of Birth.</p>
         )}
       </div>
 
-      {/* Part B: Instant Bio-Data / CV PDF Maker */}
-      <div className="rounded-xl border border-slate-800 bg-slate-900/70 p-4 space-y-4">
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <h4 className="font-display text-base font-semibold text-white">
-            2. Instant Bio-Data / CV PDF Maker
-          </h4>
-          <label className="inline-flex items-center gap-1.5 rounded-lg border border-slate-700 bg-slate-950 px-3 py-1.5 text-xs text-cyan-300 hover:border-cyan-400 cursor-pointer">
-            <Upload className="h-3.5 w-3.5" aria-hidden="true" />
-            <span>{photoFile ? photoFile.name : 'Optional Photo'}</span>
-            <input
-              type="file"
-              accept="image/*"
-              onChange={(e) => setPhotoFile(e.target.files?.[0] ?? null)}
-              className="hidden"
-            />
-          </label>
-        </div>
-
-        <div className="grid gap-3 sm:grid-cols-2">
-          <input
-            type="text"
-            placeholder="Full Name"
-            value={fullName}
-            onChange={(e) => setFullName(e.target.value)}
-            className="rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-white"
-          />
-          <input
-            type="text"
-            placeholder="Father's / Guardian's Name"
-            value={fatherName}
-            onChange={(e) => setFatherName(e.target.value)}
-            className="rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-white"
-          />
-          <select
-            value={gender}
-            onChange={(e) => setGender(e.target.value)}
-            aria-label="Gender"
-            className="rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-white"
-          >
-            <option>Male</option>
-            <option>Female</option>
-            <option>Other</option>
-          </select>
-          <select
-            value={category}
-            onChange={(e) => setCategory(e.target.value)}
-            aria-label="Category"
-            className="rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-white"
-          >
-            <option>General</option>
-            <option>OBC-A</option>
-            <option>OBC-B</option>
-            <option>SC</option>
-            <option>ST</option>
-            <option>EWS</option>
-          </select>
-          <input
-            type="tel"
-            placeholder="Mobile Number"
-            value={mobile}
-            onChange={(e) => setMobile(e.target.value)}
-            className="rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-white"
-          />
-          <input
-            type="email"
-            placeholder="Email Address"
-            value={email}
-            onChange={(e) => setEmail(e.target.value)}
-            className="rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-white"
-          />
-        </div>
-
-        <input
-          type="text"
-          placeholder="Full Address (Village/Town, PO, PS, District, PIN)"
-          value={address}
-          onChange={(e) => setAddress(e.target.value)}
-          className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-white"
-        />
-
-        <div className="space-y-2">
-          <div className="flex items-center justify-between">
-            <span className="text-xs font-medium text-slate-300">Educational Qualifications</span>
-            <button
-              type="button"
-              onClick={handleAddEdu}
-              className="inline-flex items-center gap-1 text-xs text-cyan-400 hover:text-cyan-300 cursor-pointer"
-            >
-              <Plus className="h-3.5 w-3.5" /> Add Row
-            </button>
+      {/* AGE CALCULATOR MODE */}
+      {studioTab === 'age-calc' && (
+        <div className="rounded-xl border border-slate-800 bg-slate-900/70 p-5 space-y-5">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <h4 className="font-display text-lg font-bold text-white">
+                Exact Age Calculator (Exam &amp; Form Cutoff Date)
+              </h4>
+              <p className="text-xs text-slate-400">
+                Calculate exact Years, Months &amp; Days for SSC, WBPSC, Police, Railway &amp; College forms.
+              </p>
+            </div>
+            <div className="flex gap-1.5 text-xs">
+              {[
+                { label: 'Today', date: todayIso },
+                { label: '01-01-2026', date: '2026-01-01' },
+                { label: '01-07-2026', date: '2026-07-01' },
+              ].map((preset) => (
+                <button
+                  key={preset.label}
+                  type="button"
+                  onClick={() => setCutoffDate(preset.date)}
+                  className="rounded-md border border-slate-700 bg-slate-950 px-2.5 py-1.5 text-slate-300 hover:border-cyan-400 hover:text-white cursor-pointer"
+                >
+                  {preset.label}
+                </button>
+              ))}
+            </div>
           </div>
-          {eduRows.map((row, idx) => (
-            <div key={idx} className="grid grid-cols-12 gap-2 items-center">
+
+          <div className="grid gap-4 sm:grid-cols-2">
+            <div>
+              <label className="block text-xs text-slate-400 mb-1.5">Date of Birth</label>
               <input
-                type="text"
-                placeholder="Exam"
-                value={row.exam}
-                onChange={(e) => handleUpdateEdu(idx, 'exam', e.target.value)}
-                className="col-span-4 rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1.5 text-xs text-white"
+                type="date"
+                value={calcDob}
+                onChange={(e) => setCalcDob(e.target.value)}
+                className="w-full rounded-xl border border-slate-700 bg-slate-950 px-3.5 py-2.5 font-mono text-sm text-white"
               />
+            </div>
+            <div>
+              <label className="block text-xs text-slate-400 mb-1.5">
+                Age as on (Cutoff Date)
+              </label>
               <input
-                type="text"
-                placeholder="Board / Univ"
-                value={row.board}
-                onChange={(e) => handleUpdateEdu(idx, 'board', e.target.value)}
-                className="col-span-3 rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1.5 text-xs text-white"
+                type="date"
+                value={cutoffDate}
+                onChange={(e) => setCutoffDate(e.target.value)}
+                className="w-full rounded-xl border border-slate-700 bg-slate-950 px-3.5 py-2.5 font-mono text-sm text-white"
               />
-              <input
-                type="text"
-                placeholder="Year"
-                value={row.year}
-                onChange={(e) => handleUpdateEdu(idx, 'year', e.target.value)}
-                className="col-span-2 rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1.5 text-xs text-white"
-              />
-              <input
-                type="text"
-                placeholder="%"
-                value={row.percentage}
-                onChange={(e) => handleUpdateEdu(idx, 'percentage', e.target.value)}
-                className="col-span-2 rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1.5 text-xs text-white"
-              />
+            </div>
+          </div>
+
+          {calcAge ? (
+            <div className="flex flex-wrap items-center justify-between gap-4 rounded-xl bg-slate-950 border border-emerald-500/30 px-5 py-4">
+              <div>
+                <p className="font-mono text-xl sm:text-2xl font-bold text-emerald-400 tabular-nums">
+                  {calcAge.years} Years · {calcAge.months} Months · {calcAge.days} Days
+                </p>
+                <p className="mt-1 font-mono text-xs text-slate-400 tabular-nums">
+                  Total Days: {calcAge.totalDays.toLocaleString('en-IN')} days
+                </p>
+              </div>
               <button
                 type="button"
-                onClick={() => setEduRows((prev) => prev.filter((_, i) => i !== idx))}
-                aria-label="Remove education row"
-                className="col-span-1 text-rose-400 hover:text-rose-300 flex justify-center cursor-pointer"
+                onClick={() => {
+                  setCv((prev) => ({ ...prev, dob: calcDob, autoIncludeAge: true }));
+                  setStudioTab('cv-studio');
+                  setStep(2);
+                }}
+                className="inline-flex items-center gap-2 rounded-xl bg-cyan-500 px-4 py-2.5 text-xs font-semibold text-slate-950 hover:bg-cyan-400 cursor-pointer"
               >
-                <Trash2 className="h-3.5 w-3.5" />
+                Use DOB in CV Studio
+                <ArrowRight className="h-3.5 w-3.5" />
               </button>
             </div>
-          ))}
+          ) : (
+            <p className="text-xs text-amber-400">Select a cutoff date after Date of Birth.</p>
+          )}
         </div>
+      )}
 
-        <div className="grid gap-3 sm:grid-cols-2">
-          <input
-            type="text"
-            placeholder="Computer & Technical Skills"
-            value={skills}
-            onChange={(e) => setSkills(e.target.value)}
-            className="rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-white"
-          />
-          <input
-            type="text"
-            placeholder="Languages Known"
-            value={languages}
-            onChange={(e) => setLanguages(e.target.value)}
-            className="rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-white"
-          />
-        </div>
+      {/* CV & BIO-DATA BUILDER STUDIO (3-STEP WORKFLOW) */}
+      {studioTab === 'cv-studio' && (
+        <>
+          {/* STEP 1: CHOOSE TEMPLATE */}
+          {step === 1 && (
+            <div className="space-y-5">
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <div>
+                  <h4 className="font-display text-lg font-bold text-white">
+                    Step 1: Choose a Print-Ready A4 CV / Bio-Data Template
+                  </h4>
+                  <p className="text-xs text-slate-400">
+                    You can switch between any of these 6 templates anytime while editing or previewing.
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setStep(2)}
+                  className="inline-flex items-center gap-2 rounded-xl bg-cyan-500 px-5 py-2.5 text-sm font-semibold text-slate-950 hover:bg-cyan-400 cursor-pointer"
+                >
+                  Next: Fill Optional Sections
+                  <ArrowRight className="h-4 w-4" aria-hidden="true" />
+                </button>
+              </div>
 
-        <input
-          type="text"
-          placeholder="Experience (e.g., Fresher or 2 Years Office Assistant)"
-          value={experience}
-          onChange={(e) => setExperience(e.target.value)}
-          className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-white"
-        />
+              <div className="grid gap-3.5 sm:grid-cols-2 lg:grid-cols-3">
+                {CV_TEMPLATES.map((tpl) => {
+                  const selected = cv.templateId === tpl.id;
+                  return (
+                    <button
+                      key={tpl.id}
+                      type="button"
+                      onClick={() => setCv((prev) => ({ ...prev, templateId: tpl.id }))}
+                      className={`flex items-start gap-3.5 rounded-2xl border p-4 text-left transition-all cursor-pointer ${
+                        selected
+                          ? 'border-cyan-400 bg-slate-900/95 ring-1 ring-cyan-400/50'
+                          : 'border-slate-800 bg-slate-900/50 hover:border-slate-600'
+                      }`}
+                    >
+                      <CvTemplateThumbnail templateId={tpl.id} />
+                      <div className="min-w-0 flex-1 space-y-1">
+                        <div className="flex items-center justify-between gap-1">
+                          <h5 className="font-display text-sm font-bold text-white leading-snug">
+                            {tpl.name}
+                          </h5>
+                          {selected && (
+                            <Check className="h-4 w-4 text-cyan-400 shrink-0" aria-hidden="true" />
+                          )}
+                        </div>
+                        <p className="text-xs text-slate-300 leading-relaxed">{tpl.tagline}</p>
+                        <p className="text-[11px] text-emerald-400 pt-1">Best for: {tpl.bestFor}</p>
+                      </div>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          )}
 
-        <div className="flex justify-end pt-1">
-          <button
-            type="button"
-            onClick={handleDownloadBioDataPdf}
-            className="inline-flex items-center gap-2 rounded-xl bg-emerald-500 px-5 py-3 text-sm font-semibold text-slate-950 hover:bg-emerald-400 transition-colors cursor-pointer"
+          {/* STEP 2: FILL ALL 7 OPTIONAL SECTIONS (WITH OPTIONAL SPLIT-SCREEN LIVE PREVIEW) */}
+          {step === 2 && (
+            <div className="space-y-4">
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <div>
+                  <h4 className="font-display text-lg font-bold text-white">
+                    Step 2: Fill Optional Sections
+                  </h4>
+                  <p className="text-xs text-slate-400">
+                    Every field &amp; section is 100% optional. Blank fields and OFF sections hide automatically.
+                  </p>
+                </div>
+
+                <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setSplitPreview((p) => !p)}
+                    className={`inline-flex items-center gap-1.5 rounded-xl border px-3.5 py-2 text-xs font-semibold transition-colors cursor-pointer ${
+                      splitPreview
+                        ? 'border-emerald-400 bg-emerald-500/15 text-emerald-300'
+                        : 'border-slate-700 bg-slate-900 text-slate-200 hover:border-cyan-400'
+                    }`}
+                  >
+                    <Eye className="h-3.5 w-3.5" aria-hidden="true" />
+                    {splitPreview ? 'Hide Split Preview' : 'Live Preview & Edit Split'}
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => setStep(3)}
+                    className="inline-flex items-center gap-1.5 rounded-xl bg-cyan-500 px-4 py-2 text-xs sm:text-sm font-semibold text-slate-950 hover:bg-cyan-400 cursor-pointer"
+                  >
+                    Step 3: Live A4 Preview &amp; PDF
+                    <ArrowRight className="h-4 w-4" aria-hidden="true" />
+                  </button>
+                </div>
+              </div>
+
+              <div className={`grid gap-5 ${splitPreview ? 'lg:grid-cols-12 items-start' : ''}`}>
+                {/* Left Editor Form */}
+                <div className={`${splitPreview ? 'lg:col-span-7' : ''} space-y-4`}>
+                  {/* SECTION 1: PERSONAL DETAILS */}
+                  <div className="rounded-xl border border-slate-800 bg-slate-900/70 p-4 space-y-3.5">
+                    <div className="flex items-center justify-between border-b border-slate-800 pb-2.5">
+                      <h5 className="font-display text-sm font-bold text-cyan-300">
+                        Section 1: Personal Details
+                      </h5>
+                      <label className="inline-flex items-center gap-2 text-xs text-slate-300 cursor-pointer">
+                        <input
+                          type="checkbox"
+                          checked={cv.sections.personal}
+                          onChange={() => toggleSection('personal')}
+                          className="h-4 w-4 accent-cyan-500"
+                        />
+                        Show Section
+                      </label>
+                    </div>
+
+                    {cv.sections.personal && (
+                      <div className="space-y-3">
+                        {/* Photo Upload & Crop Shape */}
+                        <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-slate-800 bg-slate-950/60 p-3">
+                          <div className="flex items-center gap-3">
+                            {cv.photoDataUrl ? (
+                              <img
+                                src={cv.photoDataUrl}
+                                alt="Uploaded Passport"
+                                className={`h-14 w-14 object-cover border border-slate-600 bg-white ${
+                                  cv.photoShape === 'circle' ? 'rounded-full' : 'rounded'
+                                }`}
+                              />
+                            ) : (
+                              <div className="h-14 w-14 rounded border border-dashed border-slate-700 flex items-center justify-center text-[10px] text-slate-500">
+                                No Photo
+                              </div>
+                            )}
+                            <div className="space-y-1">
+                              <label className="inline-flex items-center gap-1.5 rounded-lg border border-slate-700 bg-slate-900 px-3 py-1.5 text-xs font-medium text-cyan-300 hover:border-cyan-400 cursor-pointer">
+                                <Upload className="h-3.5 w-3.5" />
+                                Upload Passport Photo
+                                <input
+                                  type="file"
+                                  accept="image/*"
+                                  onChange={handlePhotoUpload}
+                                  className="hidden"
+                                />
+                              </label>
+                              {cv.photoDataUrl && (
+                                <button
+                                  type="button"
+                                  onClick={() => setCv((prev) => ({ ...prev, photoDataUrl: null }))}
+                                  className="ml-2 inline-flex items-center gap-1 text-xs text-rose-400 hover:text-rose-300 cursor-pointer"
+                                >
+                                  <X className="h-3 w-3" /> Remove
+                                </button>
+                              )}
+                            </div>
+                          </div>
+
+                          <div className="flex items-center gap-2 text-xs">
+                            <span className="text-slate-400">Frame:</span>
+                            <button
+                              type="button"
+                              onClick={() => setCv((p) => ({ ...p, photoShape: 'square' }))}
+                              className={`px-2.5 py-1 rounded cursor-pointer ${
+                                cv.photoShape === 'square'
+                                  ? 'bg-cyan-500 text-slate-950 font-semibold'
+                                  : 'bg-slate-900 text-slate-300 border border-slate-700'
+                              }`}
+                            >
+                              Square
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setCv((p) => ({ ...p, photoShape: 'circle' }))}
+                              className={`px-2.5 py-1 rounded cursor-pointer ${
+                                cv.photoShape === 'circle'
+                                  ? 'bg-cyan-500 text-slate-950 font-semibold'
+                                  : 'bg-slate-900 text-slate-300 border border-slate-700'
+                              }`}
+                            >
+                              Circle
+                            </button>
+                          </div>
+                        </div>
+
+                        <div className="grid gap-2.5 sm:grid-cols-2">
+                          <input
+                            type="text"
+                            placeholder="Full Name"
+                            value={cv.fullName}
+                            onChange={(e) => setCv((p) => ({ ...p, fullName: e.target.value }))}
+                            className="rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-white"
+                          />
+                          <input
+                            type="text"
+                            placeholder="Father's Name"
+                            value={cv.fatherName}
+                            onChange={(e) => setCv((p) => ({ ...p, fatherName: e.target.value }))}
+                            className="rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-white"
+                          />
+                          <input
+                            type="text"
+                            placeholder="Mother's Name"
+                            value={cv.motherName}
+                            onChange={(e) => setCv((p) => ({ ...p, motherName: e.target.value }))}
+                            className="rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-white"
+                          />
+                          <div className="space-y-1">
+                            <input
+                              type="date"
+                              aria-label="Date of Birth"
+                              value={cv.dob}
+                              onChange={(e) => setCv((p) => ({ ...p, dob: e.target.value }))}
+                              className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 font-mono text-sm text-white"
+                            />
+                            <label className="inline-flex items-center gap-1.5 text-[11px] text-slate-400 cursor-pointer">
+                              <input
+                                type="checkbox"
+                                checked={cv.autoIncludeAge}
+                                onChange={(e) =>
+                                  setCv((p) => ({ ...p, autoIncludeAge: e.target.checked }))
+                                }
+                                className="h-3.5 w-3.5 accent-emerald-500"
+                              />
+                              Auto-show calculated age
+                              {cvAge ? ` (${cvAge.years}y ${cvAge.months}m)` : ''}
+                            </label>
+                          </div>
+                          <select
+                            value={cv.gender}
+                            onChange={(e) => setCv((p) => ({ ...p, gender: e.target.value }))}
+                            aria-label="Gender"
+                            className="rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-white"
+                          >
+                            <option value="">Gender (Optional - Hide)</option>
+                            <option value="Male">Male</option>
+                            <option value="Female">Female</option>
+                            <option value="Other">Other</option>
+                          </select>
+                          <select
+                            value={cv.maritalStatus}
+                            onChange={(e) =>
+                              setCv((p) => ({ ...p, maritalStatus: e.target.value }))
+                            }
+                            aria-label="Marital Status"
+                            className="rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-white"
+                          >
+                            <option value="">Marital Status (Optional - Hide)</option>
+                            <option value="Unmarried">Unmarried</option>
+                            <option value="Married">Married</option>
+                          </select>
+                          <input
+                            type="text"
+                            placeholder="Nationality (e.g. Indian)"
+                            value={cv.nationality}
+                            onChange={(e) => setCv((p) => ({ ...p, nationality: e.target.value }))}
+                            className="rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-white"
+                          />
+                          <input
+                            type="text"
+                            list="religion-options"
+                            placeholder="Religion (Optional)"
+                            value={cv.religion}
+                            onChange={(e) => setCv((p) => ({ ...p, religion: e.target.value }))}
+                            className="rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-white"
+                          />
+                          <datalist id="religion-options">
+                            <option value="Hinduism" />
+                            <option value="Islam" />
+                            <option value="Christianity" />
+                            <option value="Sikhism" />
+                            <option value="Buddhism" />
+                            <option value="Jainism" />
+                          </datalist>
+                          <input
+                            type="tel"
+                            placeholder="Mobile Number"
+                            value={cv.mobile}
+                            onChange={(e) => setCv((p) => ({ ...p, mobile: e.target.value }))}
+                            className="rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-white"
+                          />
+                          <input
+                            type="email"
+                            placeholder="Email ID"
+                            value={cv.email}
+                            onChange={(e) => setCv((p) => ({ ...p, email: e.target.value }))}
+                            className="rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-white"
+                          />
+                        </div>
+
+                        <textarea
+                          rows={2}
+                          placeholder="Full Address (Village/Town, PO, PS, District, State, PIN)"
+                          value={cv.address}
+                          onChange={(e) => setCv((p) => ({ ...p, address: e.target.value }))}
+                          className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-white"
+                        />
+                      </div>
+                    )}
+                  </div>
+
+                  {/* SECTION 2: EDUCATIONAL QUALIFICATION */}
+                  <div className="rounded-xl border border-slate-800 bg-slate-900/70 p-4 space-y-3">
+                    <div className="flex items-center justify-between border-b border-slate-800 pb-2.5">
+                      <h5 className="font-display text-sm font-bold text-cyan-300">
+                        Section 2: Educational Qualification
+                      </h5>
+                      <label className="inline-flex items-center gap-2 text-xs text-slate-300 cursor-pointer">
+                        <input
+                          type="checkbox"
+                          checked={cv.sections.education}
+                          onChange={() => toggleSection('education')}
+                          className="h-4 w-4 accent-cyan-500"
+                        />
+                        Show Section
+                      </label>
+                    </div>
+
+                    {cv.sections.education && (
+                      <div className="space-y-3">
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <span className="text-[11px] text-slate-400">Quick Add:</span>
+                          {EDUCATION_LEVEL_PRESETS.map((preset) => (
+                            <button
+                              key={preset}
+                              type="button"
+                              onClick={() => addEducationRow(preset)}
+                              className="rounded-md border border-slate-700 bg-slate-950 px-2 py-1 text-[11px] text-slate-200 hover:border-cyan-400 cursor-pointer"
+                            >
+                              + {preset}
+                            </button>
+                          ))}
+                        </div>
+
+                        {cv.education.map((row) => (
+                          <div key={row.id} className="grid grid-cols-12 gap-2 items-center">
+                            <input
+                              type="text"
+                              placeholder="Exam / Degree"
+                              value={row.exam}
+                              onChange={(e) => updateEducationRow(row.id, 'exam', e.target.value)}
+                              className="col-span-4 rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1.5 text-xs text-white"
+                            />
+                            <input
+                              type="text"
+                              placeholder="Board / University"
+                              value={row.board}
+                              onChange={(e) => updateEducationRow(row.id, 'board', e.target.value)}
+                              className="col-span-3 rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1.5 text-xs text-white"
+                            />
+                            <input
+                              type="text"
+                              placeholder="Year"
+                              value={row.year}
+                              onChange={(e) => updateEducationRow(row.id, 'year', e.target.value)}
+                              className="col-span-2 rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1.5 text-xs text-white"
+                            />
+                            <input
+                              type="text"
+                              placeholder="% / CGPA"
+                              value={row.percentage}
+                              onChange={(e) =>
+                                updateEducationRow(row.id, 'percentage', e.target.value)
+                              }
+                              className="col-span-2 rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1.5 text-xs text-white"
+                            />
+                            <button
+                              type="button"
+                              onClick={() => removeEducationRow(row.id)}
+                              aria-label="Delete education row"
+                              className="col-span-1 text-rose-400 hover:text-rose-300 flex justify-center cursor-pointer"
+                            >
+                              <Trash2 className="h-3.5 w-3.5" />
+                            </button>
+                          </div>
+                        ))}
+
+                        <button
+                          type="button"
+                          onClick={() => addEducationRow('')}
+                          className="inline-flex items-center gap-1.5 text-xs font-medium text-cyan-400 hover:text-cyan-300 cursor-pointer"
+                        >
+                          <Plus className="h-3.5 w-3.5" /> Add More Row
+                        </button>
+                      </div>
+                    )}
+                  </div>
+
+                  {/* SECTION 3: WORK EXPERIENCE */}
+                  <div className="rounded-xl border border-slate-800 bg-slate-900/70 p-4 space-y-3">
+                    <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-800 pb-2.5">
+                      <h5 className="font-display text-sm font-bold text-cyan-300">
+                        Section 3: Work Experience
+                      </h5>
+                      <div className="flex items-center gap-4">
+                        <label className="inline-flex items-center gap-1.5 text-xs text-emerald-300 cursor-pointer">
+                          <input
+                            type="checkbox"
+                            checked={cv.isFresher}
+                            onChange={(e) =>
+                              setCv((p) => ({ ...p, isFresher: e.target.checked }))
+                            }
+                            className="h-3.5 w-3.5 accent-emerald-500"
+                          />
+                          Fresher (No Experience)
+                        </label>
+                        <label className="inline-flex items-center gap-2 text-xs text-slate-300 cursor-pointer">
+                          <input
+                            type="checkbox"
+                            checked={cv.sections.experience}
+                            onChange={() => toggleSection('experience')}
+                            className="h-4 w-4 accent-cyan-500"
+                          />
+                          Show Section
+                        </label>
+                      </div>
+                    </div>
+
+                    {cv.sections.experience && !cv.isFresher && (
+                      <div className="space-y-3">
+                        {cv.experience.map((exp) => (
+                          <div
+                            key={exp.id}
+                            className="rounded-lg border border-slate-800 bg-slate-950/60 p-3 space-y-2"
+                          >
+                            <div className="grid gap-2 sm:grid-cols-3">
+                              <input
+                                type="text"
+                                placeholder="Company Name"
+                                value={exp.company}
+                                onChange={(e) =>
+                                  updateExperienceRow(exp.id, 'company', e.target.value)
+                                }
+                                className="rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1.5 text-xs text-white"
+                              />
+                              <input
+                                type="text"
+                                placeholder="Job Position"
+                                value={exp.position}
+                                onChange={(e) =>
+                                  updateExperienceRow(exp.id, 'position', e.target.value)
+                                }
+                                className="rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1.5 text-xs text-white"
+                              />
+                              <input
+                                type="text"
+                                placeholder="Working Period (e.g. 2022–2025)"
+                                value={exp.period}
+                                onChange={(e) =>
+                                  updateExperienceRow(exp.id, 'period', e.target.value)
+                                }
+                                className="rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1.5 text-xs text-white"
+                              />
+                            </div>
+                            <div className="flex gap-2 items-start">
+                              <input
+                                type="text"
+                                placeholder="Job Responsibilities"
+                                value={exp.responsibilities}
+                                onChange={(e) =>
+                                  updateExperienceRow(exp.id, 'responsibilities', e.target.value)
+                                }
+                                className="flex-1 rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1.5 text-xs text-white"
+                              />
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  setCv((p) => ({
+                                    ...p,
+                                    experience: p.experience.filter((x) => x.id !== exp.id),
+                                  }))
+                                }
+                                aria-label="Remove experience"
+                                className="p-1.5 text-rose-400 hover:text-rose-300 cursor-pointer"
+                              >
+                                <Trash2 className="h-3.5 w-3.5" />
+                              </button>
+                            </div>
+                          </div>
+                        ))}
+                        <button
+                          type="button"
+                          onClick={addExperienceRow}
+                          className="inline-flex items-center gap-1.5 text-xs font-medium text-cyan-400 hover:text-cyan-300 cursor-pointer"
+                        >
+                          <Plus className="h-3.5 w-3.5" /> Add Experience
+                        </button>
+                      </div>
+                    )}
+                  </div>
+
+                  {/* SECTION 4: SKILLS */}
+                  <div className="rounded-xl border border-slate-800 bg-slate-900/70 p-4 space-y-3">
+                    <div className="flex items-center justify-between border-b border-slate-800 pb-2.5">
+                      <h5 className="font-display text-sm font-bold text-cyan-300">
+                        Section 4: Skills
+                      </h5>
+                      <label className="inline-flex items-center gap-2 text-xs text-slate-300 cursor-pointer">
+                        <input
+                          type="checkbox"
+                          checked={cv.sections.skills}
+                          onChange={() => toggleSection('skills')}
+                          className="h-4 w-4 accent-cyan-500"
+                        />
+                        Show Section
+                      </label>
+                    </div>
+
+                    {cv.sections.skills && (
+                      <div className="space-y-3">
+                        <div className="flex flex-wrap gap-1.5">
+                          {QUICK_SKILLS.map((sk) => {
+                            const active = cv.skills.includes(sk);
+                            return (
+                              <button
+                                key={sk}
+                                type="button"
+                                onClick={() => toggleSkill(sk)}
+                                className={`rounded-lg px-2.5 py-1.5 text-xs font-medium transition-colors cursor-pointer ${
+                                  active
+                                    ? 'bg-emerald-500 text-slate-950'
+                                    : 'border border-slate-700 bg-slate-950 text-slate-300 hover:border-cyan-400'
+                                }`}
+                              >
+                                {active ? '✓ ' : '+ '}
+                                {sk}
+                              </button>
+                            );
+                          })}
+                        </div>
+
+                        {cv.skills.filter((s) => !QUICK_SKILLS.includes(s)).length > 0 && (
+                          <div className="flex flex-wrap gap-1.5">
+                            {cv.skills
+                              .filter((s) => !QUICK_SKILLS.includes(s))
+                              .map((sk) => (
+                                <button
+                                  key={sk}
+                                  type="button"
+                                  onClick={() => toggleSkill(sk)}
+                                  className="inline-flex items-center gap-1 rounded-lg bg-cyan-500/20 border border-cyan-500/40 px-2.5 py-1 text-xs text-cyan-200 cursor-pointer"
+                                >
+                                  {sk} <X className="h-3 w-3" />
+                                </button>
+                              ))}
+                          </div>
+                        )}
+
+                        <div className="flex gap-2">
+                          <input
+                            type="text"
+                            placeholder="Other Technical Skills (e.g., Photoshop, HTML, Data Entry)"
+                            value={customSkill}
+                            onChange={(e) => setCustomSkill(e.target.value)}
+                            onKeyDown={(e) => {
+                              if (e.key === 'Enter') {
+                                e.preventDefault();
+                                addCustomSkill();
+                              }
+                            }}
+                            className="flex-1 rounded-lg border border-slate-700 bg-slate-950 px-3 py-1.5 text-xs text-white"
+                          />
+                          <button
+                            type="button"
+                            onClick={addCustomSkill}
+                            className="rounded-lg bg-slate-800 px-3 py-1.5 text-xs font-semibold text-cyan-300 hover:bg-slate-700 cursor-pointer"
+                          >
+                            + Add Skill
+                          </button>
+                        </div>
+                      </div>
+                    )}
+                  </div>
+
+                  {/* SECTION 5: LANGUAGES KNOWN */}
+                  <div className="rounded-xl border border-slate-800 bg-slate-900/70 p-4 space-y-3">
+                    <div className="flex items-center justify-between border-b border-slate-800 pb-2.5">
+                      <h5 className="font-display text-sm font-bold text-cyan-300">
+                        Section 5: Languages Known
+                      </h5>
+                      <label className="inline-flex items-center gap-2 text-xs text-slate-300 cursor-pointer">
+                        <input
+                          type="checkbox"
+                          checked={cv.sections.languages}
+                          onChange={() => toggleSection('languages')}
+                          className="h-4 w-4 accent-cyan-500"
+                        />
+                        Show Section
+                      </label>
+                    </div>
+
+                    {cv.sections.languages && (
+                      <div className="space-y-2.5">
+                        {cv.languages.map((lang) => (
+                          <div
+                            key={lang.name}
+                            className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-slate-800 bg-slate-950/60 px-3 py-2 text-xs"
+                          >
+                            <label className="inline-flex items-center gap-2 font-semibold text-white cursor-pointer">
+                              <input
+                                type="checkbox"
+                                checked={lang.selected}
+                                onChange={() => toggleLanguage(lang.name, 'selected')}
+                                className="h-4 w-4 accent-cyan-500"
+                              />
+                              {lang.name}
+                            </label>
+
+                            {lang.selected && (
+                              <div className="flex items-center gap-3 text-slate-300">
+                                {(['read', 'write', 'speak'] as const).map((cap) => (
+                                  <label
+                                    key={cap}
+                                    className="inline-flex items-center gap-1 capitalize cursor-pointer"
+                                  >
+                                    <input
+                                      type="checkbox"
+                                      checked={lang[cap]}
+                                      onChange={() => toggleLanguage(lang.name, cap)}
+                                      className="h-3.5 w-3.5 accent-emerald-500"
+                                    />
+                                    {cap}
+                                  </label>
+                                ))}
+                              </div>
+                            )}
+                          </div>
+                        ))}
+
+                        <input
+                          type="text"
+                          placeholder="Other Languages (e.g., Sanskrit, Nepali)"
+                          value={cv.otherLanguages}
+                          onChange={(e) => setCv((p) => ({ ...p, otherLanguages: e.target.value }))}
+                          className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-1.5 text-xs text-white"
+                        />
+                      </div>
+                    )}
+                  </div>
+
+                  {/* SECTION 6: ADDITIONAL DETAILS */}
+                  <div className="rounded-xl border border-slate-800 bg-slate-900/70 p-4 space-y-3">
+                    <div className="flex items-center justify-between border-b border-slate-800 pb-2.5">
+                      <h5 className="font-display text-sm font-bold text-cyan-300">
+                        Section 6: Additional Details
+                      </h5>
+                      <label className="inline-flex items-center gap-2 text-xs text-slate-300 cursor-pointer">
+                        <input
+                          type="checkbox"
+                          checked={cv.sections.additional}
+                          onChange={() => toggleSection('additional')}
+                          className="h-4 w-4 accent-cyan-500"
+                        />
+                        Show Section
+                      </label>
+                    </div>
+
+                    {cv.sections.additional && (
+                      <div className="space-y-3">
+                        <div>
+                          <div className="flex flex-wrap items-center justify-between gap-2 mb-1.5">
+                            <span className="text-xs font-medium text-slate-300">
+                              Career Objective
+                            </span>
+                            <div className="flex flex-wrap gap-1">
+                              {OBJECTIVE_PRESETS.map((p) => (
+                                <button
+                                  key={p.label}
+                                  type="button"
+                                  onClick={() =>
+                                    setCv((prev) => ({ ...prev, careerObjective: p.text }))
+                                  }
+                                  className="inline-flex items-center gap-1 rounded border border-slate-700 bg-slate-950 px-2 py-0.5 text-[11px] text-cyan-300 hover:border-cyan-400 cursor-pointer"
+                                >
+                                  <Sparkles className="h-2.5 w-2.5" />
+                                  {p.label}
+                                </button>
+                              ))}
+                            </div>
+                          </div>
+                          <textarea
+                            rows={2}
+                            placeholder="Write or pick a Career Objective preset above..."
+                            value={cv.careerObjective}
+                            onChange={(e) =>
+                              setCv((p) => ({ ...p, careerObjective: e.target.value }))
+                            }
+                            className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-xs text-white"
+                          />
+                        </div>
+
+                        {(
+                          [
+                            {
+                              key: 'trainingCertificates',
+                              label: 'Training / Certificates',
+                              placeholder: 'e.g., Diploma in Computer Application (DCA)',
+                              sample: ADDITIONAL_SAMPLE_TEXTS.trainingCertificates,
+                            },
+                            {
+                              key: 'achievements',
+                              label: 'Achievements',
+                              placeholder: 'Awards, sports, academic or office achievements...',
+                              sample: ADDITIONAL_SAMPLE_TEXTS.achievements,
+                            },
+                            {
+                              key: 'strengths',
+                              label: 'Strengths',
+                              placeholder: 'e.g., Punctual, Quick Learner, Team Player',
+                              sample: ADDITIONAL_SAMPLE_TEXTS.strengths,
+                            },
+                            {
+                              key: 'hobbies',
+                              label: 'Hobbies',
+                              placeholder: 'e.g., Reading, Computing, Music',
+                              sample: ADDITIONAL_SAMPLE_TEXTS.hobbies,
+                            },
+                          ] as const
+                        ).map((field) => (
+                          <div key={field.key}>
+                            <div className="flex items-center justify-between mb-1">
+                              <span className="text-xs font-medium text-slate-300">
+                                {field.label}
+                              </span>
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  setCv((p) => ({ ...p, [field.key]: field.sample }))
+                                }
+                                className="text-[11px] text-emerald-400 hover:text-emerald-300 cursor-pointer"
+                              >
+                                + Autofill Sample
+                              </button>
+                            </div>
+                            <input
+                              type="text"
+                              placeholder={field.placeholder}
+                              value={cv[field.key]}
+                              onChange={(e) =>
+                                setCv((p) => ({ ...p, [field.key]: e.target.value }))
+                              }
+                              className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-1.5 text-xs text-white"
+                            />
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+
+                  {/* SECTION 7: DECLARATION */}
+                  <div className="rounded-xl border border-slate-800 bg-slate-900/70 p-4 space-y-3">
+                    <div className="flex items-center justify-between border-b border-slate-800 pb-2.5">
+                      <h5 className="font-display text-sm font-bold text-cyan-300">
+                        Section 7: Declaration
+                      </h5>
+                      <label className="inline-flex items-center gap-2 text-xs text-slate-300 cursor-pointer">
+                        <input
+                          type="checkbox"
+                          checked={cv.sections.declaration}
+                          onChange={() => toggleSection('declaration')}
+                          className="h-4 w-4 accent-cyan-500"
+                        />
+                        Show Section
+                      </label>
+                    </div>
+
+                    {cv.sections.declaration && (
+                      <div className="space-y-3">
+                        <textarea
+                          rows={2}
+                          value={cv.declarationText}
+                          onChange={(e) =>
+                            setCv((p) => ({ ...p, declarationText: e.target.value }))
+                          }
+                          className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-xs text-white"
+                        />
+
+                        <div className="grid gap-2.5 sm:grid-cols-3">
+                          <input
+                            type="date"
+                            aria-label="Declaration Date"
+                            value={cv.declarationDate}
+                            onChange={(e) =>
+                              setCv((p) => ({ ...p, declarationDate: e.target.value }))
+                            }
+                            className="rounded-lg border border-slate-700 bg-slate-950 px-3 py-1.5 font-mono text-xs text-white"
+                          />
+                          <input
+                            type="text"
+                            placeholder="Place (e.g., Barasat)"
+                            value={cv.declarationPlace}
+                            onChange={(e) =>
+                              setCv((p) => ({ ...p, declarationPlace: e.target.value }))
+                            }
+                            className="rounded-lg border border-slate-700 bg-slate-950 px-3 py-1.5 text-xs text-white"
+                          />
+                          <input
+                            type="text"
+                            placeholder="Typed Signature (Optional)"
+                            value={cv.typedSignature}
+                            onChange={(e) =>
+                              setCv((p) => ({ ...p, typedSignature: e.target.value }))
+                            }
+                            className="rounded-lg border border-slate-700 bg-slate-950 px-3 py-1.5 text-xs text-white"
+                          />
+                        </div>
+
+                        <div className="flex flex-wrap items-center gap-3">
+                          <label className="inline-flex items-center gap-1.5 rounded-lg border border-slate-700 bg-slate-950 px-3 py-1.5 text-xs text-emerald-300 hover:border-emerald-400 cursor-pointer">
+                            <Upload className="h-3.5 w-3.5" />
+                            {cv.signatureDataUrl ? 'Change Signature Image' : 'Upload Signature Image (Optional)'}
+                            <input
+                              type="file"
+                              accept="image/*"
+                              onChange={handleSignatureUpload}
+                              className="hidden"
+                            />
+                          </label>
+                          {cv.signatureDataUrl && (
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setCv((p) => ({ ...p, signatureDataUrl: null }))
+                              }
+                              className="text-xs text-rose-400 hover:text-rose-300 cursor-pointer"
+                            >
+                              Remove Signature
+                            </button>
+                          )}
+                        </div>
+                      </div>
+                    )}
+                  </div>
+
+                  <div className="flex justify-between pt-2">
+                    <button
+                      type="button"
+                      onClick={() => setStep(1)}
+                      className="inline-flex items-center gap-1.5 rounded-xl border border-slate-700 bg-slate-900 px-4 py-2.5 text-xs font-semibold text-slate-200 hover:text-white cursor-pointer"
+                    >
+                      <ArrowLeft className="h-3.5 w-3.5" /> Back to Templates
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setStep(3)}
+                      className="inline-flex items-center gap-2 rounded-xl bg-emerald-500 px-5 py-2.5 text-sm font-semibold text-slate-950 hover:bg-emerald-400 cursor-pointer"
+                    >
+                      Preview A4 &amp; Download PDF
+                      <ArrowRight className="h-4 w-4" />
+                    </button>
+                  </div>
+                </div>
+
+                {/* Right Live Split Preview Column */}
+                {splitPreview && (
+                  <div className="lg:col-span-5 sticky top-2 space-y-2">
+                    <div className="flex items-center justify-between text-xs text-slate-400">
+                      <span>Live A4 Preview</span>
+                      <select
+                        value={cv.templateId}
+                        onChange={(e) =>
+                          setCv((p) => ({
+                            ...p,
+                            templateId: e.target.value as CvData['templateId'],
+                          }))
+                        }
+                        aria-label="Switch template"
+                        className="rounded border border-slate-700 bg-slate-900 px-2 py-1 text-xs text-white"
+                      >
+                        {CV_TEMPLATES.map((t) => (
+                          <option key={t.id} value={t.id}>
+                            {t.name}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                    <div className="overflow-auto rounded-xl border border-slate-700 bg-slate-950 p-3 max-h-[70vh]">
+                      <div className="origin-top-left scale-[0.46] sm:scale-[0.52]" style={{ width: '794px' }}>
+                        <CvA4Preview data={cv} cutoffDate={cutoffDate} />
+                      </div>
+                    </div>
+                  </div>
+                )}
+              </div>
+            </div>
+          )}
+
+          {/* STEP 3: LIVE A4 PREVIEW, ON-THE-FLY TEMPLATE SWITCHER & 300 DPI PDF DOWNLOAD */}
+          {step === 3 && (
+            <div className="space-y-4">
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <div>
+                  <h4 className="font-display text-lg font-bold text-white">
+                    Step 3: Live A4 Preview &amp; High-Quality PDF Download
+                  </h4>
+                  <p className="text-xs text-slate-400">
+                    Switch templates anytime below or jump back to edit any detail before downloading.
+                  </p>
+                </div>
+
+                <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setStep(2)}
+                    className="inline-flex items-center gap-1.5 rounded-xl border border-slate-700 bg-slate-900 px-4 py-2.5 text-xs font-semibold text-slate-200 hover:border-cyan-400 hover:text-white cursor-pointer"
+                  >
+                    <ArrowLeft className="h-3.5 w-3.5" /> Edit Details
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={handleDownloadHighQualityPdf}
+                    disabled={downloadingPdf}
+                    className="inline-flex items-center gap-2 rounded-xl bg-emerald-500 px-5 py-2.5 text-sm font-semibold text-slate-950 hover:bg-emerald-400 disabled:opacity-50 transition-colors cursor-pointer"
+                  >
+                    <Download className="h-4 w-4" aria-hidden="true" />
+                    {downloadingPdf ? 'Rendering 300 DPI PDF...' : 'Download High-Quality A4 PDF'}
+                  </button>
+                </div>
+              </div>
+
+              {/* On-the-fly Template Switcher Bar */}
+              <div className="flex items-center gap-1.5 overflow-x-auto pb-1">
+                {CV_TEMPLATES.map((tpl) => {
+                  const active = cv.templateId === tpl.id;
+                  return (
+                    <button
+                      key={tpl.id}
+                      type="button"
+                      onClick={() => setCv((p) => ({ ...p, templateId: tpl.id }))}
+                      className={`rounded-lg px-3 py-1.5 text-xs font-medium whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
+                        active
+                          ? 'bg-cyan-500 text-slate-950'
+                          : 'border border-slate-700 bg-slate-900 text-slate-300 hover:text-white'
+                      }`}
+                    >
+                      {tpl.name}
+                    </button>
+                  );
+                })}
+              </div>
+
+              {pdfMessage && (
+                <div className="rounded-xl border border-emerald-500/30 bg-emerald-950/30 px-4 py-2.5 text-xs text-emerald-300">
+                  {pdfMessage}
+                </div>
+              )}
+
+              {/* Crisp Scaled A4 Viewport */}
+              <div className="overflow-auto rounded-2xl border border-slate-800 bg-slate-950 p-4 sm:p-6 flex justify-center">
+                <div
+                  className="shadow-2xl origin-top scale-[0.42] sm:scale-[0.68] md:scale-[0.82]"
+                  style={{ width: '794px', marginBottom: '-140px' }}
+                >
+                  <CvA4Preview data={cv} cutoffDate={cutoffDate} />
+                </div>
+              </div>
+            </div>
+          )}
+
+          {/* Unscaled Off-Screen 794px A4 Node for Exact 300 DPI html2canvas-pro Capture */}
+          <div
+            ref={captureContainerRef}
+            aria-hidden="true"
+            style={{
+              position: 'fixed',
+              left: '-10000px',
+              top: 0,
+              width: '794px',
+              pointerEvents: 'none',
+              zIndex: -1,
+            }}
           >
-            <Download className="h-4 w-4" aria-hidden="true" />
-            Generate &amp; Download Bio-Data PDF
-          </button>
-        </div>
-      </div>
+            <CvA4Preview data={cv} cutoffDate={cutoffDate} />
+          </div>
+        </>
+      )}
     </div>
   );
 };
